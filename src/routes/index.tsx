@@ -241,12 +241,14 @@ function PackageDetail(props: PackageDetailProps) {
     return (
       <TreeViewItem key={mainDrvPath} id={mainDrvPath} textValue={mainName}>
         <TreeViewItemContent>
-          <div className="flex flex-col">
-            <span className="font-semibold">{mainName}</span>
-            <span className="text-xs text-gray-600 dark:text-gray-400">
-              {mainDrv.system}
+          <Text>
+            <span className="flex flex-col">
+              <span className="font-semibold">{mainName}</span>
+              <span className="text-xs text-gray-600 dark:text-gray-400">
+                {mainDrv.system}
+              </span>
             </span>
-          </div>
+          </Text>
         </TreeViewItemContent>
         {inputDrvs.map((drvPath, idx) => {
           const name = extractPackageName(drvPath);
