@@ -57,7 +57,7 @@
             buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux linuxBuildInputs;
 
             env = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-              GIO_MODULE_PATH = "${pkgs.glib-networking}/lib/gio/modules";
+              GIO_EXTRA_MODULES = "${pkgs.glib-networking}/lib/gio/modules";
             };
           };
 
