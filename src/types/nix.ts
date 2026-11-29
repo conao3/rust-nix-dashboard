@@ -46,12 +46,19 @@ export interface NixPackageDetail {
 }
 
 export interface NixDerivationOutput {
-  path: string;
+  path?: string;
+  hash?: string;
+  method?: string;
 }
 
 export interface NixDerivationInputDrv {
   dynamicOutputs: Record<string, unknown>;
   outputs: string[];
+}
+
+export interface NixDerivationInputs {
+  drvs: Record<string, NixDerivationInputDrv>;
+  srcs: string[];
 }
 
 export interface NixDerivation {
@@ -60,12 +67,15 @@ export interface NixDerivation {
   builder: string;
   args: string[];
   env: Record<string, string>;
-  inputDrvs: Record<string, NixDerivationInputDrv>;
-  inputSrcs: string[];
+  inputs: NixDerivationInputs;
   outputs: Record<string, NixDerivationOutput>;
+  version: number;
 }
 
-export type NixDerivationShowResult = Record<string, NixDerivation>;
+export interface NixDerivationShowResult {
+  derivations: Record<string, NixDerivation>;
+  version: number;
+}
 
 export interface NixProfileElement {
   active: boolean;

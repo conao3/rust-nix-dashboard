@@ -229,13 +229,13 @@ function PackageDetail(props: PackageDetailProps) {
   function buildDependencyTree(drvResult: NixDerivationShowResult) {
     if (!drvResult) return null;
 
-    const drvEntries = Object.entries(drvResult);
+    const drvEntries = Object.entries(drvResult.derivations);
     if (drvEntries.length === 0) return null;
 
     const [mainDrvPath, mainDrv] = drvEntries[0];
     const mainName = mainDrv.name;
 
-    const inputDrvs = Object.keys(mainDrv.inputDrvs);
+    const inputDrvs = Object.keys(mainDrv.inputs.drvs);
 
     return (
       <TreeViewItem key={mainDrvPath} id={mainDrvPath} textValue={mainName}>
@@ -462,7 +462,8 @@ function PackageDetail(props: PackageDetailProps) {
                     Loading dependencies...
                   </Text>
                 </div>
-              ) : dependencies && Object.keys(dependencies).length > 0 ? (
+              ) : dependencies &&
+                Object.keys(dependencies.derivations).length > 0 ? (
                 <Accordion>
                   <AccordionItem id="tree-view">
                     <AccordionItemTitle>Tree View</AccordionItemTitle>
