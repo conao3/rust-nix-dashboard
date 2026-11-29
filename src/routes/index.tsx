@@ -211,7 +211,8 @@ function PackageDetail(props: PackageDetailProps) {
     },
   });
 
-  const packageName = props.packageKey.split(".").pop() || props.pname;
+  const packageName =
+    props.packageKey.split(".").slice(2).join(".") || props.pname;
 
   const commands = {
     profile: `nix profile install nixpkgs#${packageName}`,
