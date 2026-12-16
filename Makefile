@@ -18,6 +18,11 @@ build:
 typecheck:
 	pnpm tsc --noEmit
 
+.PHONY: test
+test:
+	pnpm test
+	cargo test --locked --manifest-path src-tauri/Cargo.toml
+
 .PHONY: clean
 clean:
 	rm -rf node_modules dist target src-tauri/target

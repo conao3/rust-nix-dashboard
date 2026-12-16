@@ -1,103 +1,179 @@
-use std::process::Command;
+use std::process::{Command, Output};
 
-pub fn nix_search_sync(query: &str, system: &str) -> Result<String, String> {
-    let output = Command::new("nix")
-        .args(["search", "nixpkgs", query, "--json", "--system", system])
-        .output()
-        .map_err(|e| format!("Failed to execute nix search: {}", e))?;
+use super::process::{self, NixError};
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("nix search failed: {}", stderr));
-    }
+const SEARCH: &str = "nix search";
+const NO_RESULTS: &str = "error: no results for the given search term(s)!";
 
-    String::from_utf8(output.stdout).map_err(|e| format!("Failed to parse output: {}", e))
+fn valid_system(system: &str) -> bool {
+    system.len() <= 80
+        && system.contains('-')
+        && system.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
 }
 
-fn package_attr_path(package_key: &str) -> Result<&str, String> {
-    if package_key.starts_with("legacyPackages.") {
-        package_key
-            .splitn(3, '.')
-            .nth(2)
-            .ok_or_else(|| format!("Invalid package key format: {}", package_key))
-    } else {
-        Ok(package_key)
+fn search_command(query: &str, system: &str) -> Result<Command, NixError> {
+    let query = query.trim();
+    if query.is_empty() || query.len() > 1024 || query.chars().any(char::is_control) {
+        return Err(NixError::InvalidArgument(
+            "Enter a search pattern between 1 and 1024 bytes without control characters.",
+        ));
     }
-}
-
-pub fn nix_package_detail_sync(package_key: &str) -> Result<String, String> {
-    let attr_path = package_attr_path(package_key)?;
-
-    let flake_ref = format!("nixpkgs#{}.meta", attr_path);
-
-    let output = Command::new("nix")
-        .args(["eval", &flake_ref, "--json"])
-        .output()
-        .map_err(|e| format!("Failed to execute nix eval: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("nix eval failed: {}", stderr));
+    if !valid_system(system) {
+        return Err(NixError::InvalidArgument(
+            "Use a system name such as x86_64-linux or aarch64-darwin.",
+        ));
     }
 
-    String::from_utf8(output.stdout).map_err(|e| format!("Failed to parse output: {}", e))
+    let mut command = Command::new("nix");
+    // Keep user-entered patterns (including those beginning with '-') positional.
+    command.args([
+        "search", "--json", "--system", system, "--", "nixpkgs", query,
+    ]);
+    Ok(command)
 }
 
-pub fn nix_package_dependencies_sync(package_key: &str) -> Result<String, String> {
-    let attr_path = package_attr_path(package_key)?;
-
-    let flake_ref = format!("nixpkgs#{}", attr_path);
-
-    let output = Command::new("nix")
-        .args(["derivation", "show", &flake_ref])
-        .output()
-        .map_err(|e| format!("Failed to execute nix derivation show: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("nix derivation show failed: {}", stderr));
+fn search_result(output: Output) -> Result<String, NixError> {
+    // Releases differ on whether an empty search is a successful empty JSON object.
+    if output.status.code() == Some(1)
+        && output.stdout.iter().all(|byte| byte.is_ascii_whitespace())
+        && String::from_utf8_lossy(&output.stderr)
+            .trim_end()
+            .lines()
+            .last()
+            == Some(NO_RESULTS)
+    {
+        return Ok("{}".to_owned());
     }
-
-    String::from_utf8(output.stdout).map_err(|e| format!("Failed to parse output: {}", e))
+    Ok(process::stdout_object(output, SEARCH)?)
 }
 
-#[cfg(test)]
+pub fn nix_search_sync(query: &str, system: &str) -> Result<String, NixError> {
+    search_result(process::run(&mut search_command(query, system)?, SEARCH)?)
+}
+
+fn valid_attr_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'\''))
+}
+
+fn package_ref(package_key: &str) -> Result<String, NixError> {
+    let invalid = NixError::InvalidArgument("Expected a dotted nixpkgs package attribute.");
+    if package_key.len() > 1024 {
+        return Err(invalid);
+    }
+    if package_key.starts_with("legacyPackages.") || package_key.starts_with("packages.") {
+        let mut parts = package_key.splitn(3, '.');
+        if !parts.nth(1).is_some_and(valid_system) || parts.next().is_none() {
+            return Err(invalid);
+        }
+    }
+    if !package_key.split('.').all(valid_attr_segment) {
+        return Err(invalid);
+    }
+    // Preserve the explicit output and system from search results, rather than
+    // falling back to the native machine's nixpkgs.
+    Ok(format!("nixpkgs#{package_key}"))
+}
+
+pub fn nix_package_detail_sync(package_key: &str) -> Result<String, NixError> {
+    let flake_ref = format!("{}.meta", package_ref(package_key)?);
+    let operation = "nix eval";
+    let output = process::run(
+        Command::new("nix").args(["eval", "--json", "--", &flake_ref]),
+        operation,
+    )?;
+    Ok(process::stdout_object(output, operation)?)
+}
+
+pub fn nix_package_dependencies_sync(package_key: &str) -> Result<String, NixError> {
+    let flake_ref = package_ref(package_key)?;
+    let operation = "nix derivation show";
+    let output = process::run(
+        Command::new("nix").args(["derivation", "show", "--", &flake_ref]),
+        operation,
+    )?;
+    Ok(process::stdout_object(output, operation)?)
+}
+
+#[cfg(all(test, unix))]
 mod tests {
-    use super::package_attr_path;
+    use super::super::process::tests::output;
+    use super::*;
 
     #[test]
-    fn top_level_package() {
-        assert_eq!(
-            package_attr_path("legacyPackages.x86_64-linux.hello"),
-            Ok("hello")
-        );
+    fn package_refs_preserve_system_and_nested_attributes() {
+        for key in [
+            "hello",
+            "haskellPackages.mello",
+            "legacyPackages.x86_64-linux.hello",
+            "legacyPackages.aarch64-darwin.haskellPackages.mello",
+            "packages.aarch64-linux.hello",
+            "legacyPackages.x86_64-linux.test_1-old'",
+        ] {
+            assert_eq!(package_ref(key), Ok(format!("nixpkgs#{key}")));
+        }
+        for key in [
+            "",
+            ".hello",
+            "hello..git",
+            "hello^bin",
+            "hello/meta",
+            "legacyPackages.x86_64-linux",
+            "packages.unknown.hello",
+        ] {
+            assert!(matches!(
+                package_ref(key),
+                Err(NixError::InvalidArgument(_))
+            ));
+        }
     }
 
     #[test]
-    fn nested_package() {
+    fn search_keeps_patterns_positional_and_rejects_bad_parameters() {
+        let command = search_command(" -git ", "aarch64-darwin").unwrap();
         assert_eq!(
-            package_attr_path("legacyPackages.x86_64-linux.haskellPackages.mello"),
-            Ok("haskellPackages.mello")
+            command.get_args().collect::<Vec<_>>(),
+            [
+                "search",
+                "--json",
+                "--system",
+                "aarch64-darwin",
+                "--",
+                "nixpkgs",
+                "-git"
+            ]
         );
-        assert_eq!(
-            package_attr_path(
-                "legacyPackages.x86_64-linux.androidenv.androidPkgs.all.addons.v10.google_apis"
-            ),
-            Ok("androidenv.androidPkgs.all.addons.v10.google_apis")
-        );
+        for (query, system) in [
+            ("  ", "x86_64-linux"),
+            ("hello\nworld", "x86_64-linux"),
+            ("hello", ""),
+            ("hello", "-linux"),
+            ("hello", "x86_64 linux"),
+        ] {
+            assert!(matches!(
+                search_command(query, system),
+                Err(NixError::InvalidArgument(_))
+            ));
+        }
+        assert!(search_command(&"x".repeat(1025), "x86_64-linux").is_err());
     }
 
     #[test]
-    fn attr_path_without_prefix() {
-        assert_eq!(package_attr_path("hello"), Ok("hello"));
+    fn only_the_no_results_diagnostic_becomes_an_empty_result() {
+        let message = format!("warning: fixture\n{NO_RESULTS}\n");
         assert_eq!(
-            package_attr_path("haskellPackages.mello"),
-            Ok("haskellPackages.mello")
+            search_result(output(1, b"", message.as_bytes())),
+            Ok("{}".to_owned())
         );
-    }
-
-    #[test]
-    fn key_without_package() {
-        assert!(package_attr_path("legacyPackages.x86_64-linux").is_err());
+        assert_eq!(search_result(output(0, b"{}", b"")), Ok("{}".to_owned()));
+        assert!(search_result(output(1, b"", b"error: invalid regular expression")).is_err());
+        assert!(search_result(output(2, b"", message.as_bytes())).is_err());
     }
 }

@@ -2,7 +2,14 @@ use tonic::{Request, Response, Status};
 
 use super::proto::nix_dashboard_server::{NixDashboard, NixDashboardServer};
 use super::proto::*;
-use crate::nix::{config, profile, search, store};
+use crate::nix::{config, process::NixError, profile, search, store};
+
+fn search_status(error: NixError) -> Status {
+    match error {
+        NixError::InvalidArgument(message) => Status::invalid_argument(message),
+        NixError::Command(message) => Status::internal(message),
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct NixDashboardService {}
@@ -18,7 +25,7 @@ impl NixDashboard for NixDashboardService {
             tokio::task::spawn_blocking(move || search::nix_search_sync(&req.query, &req.system))
                 .await
                 .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-                .map_err(Status::internal)?;
+                .map_err(search_status)?;
 
         Ok(Response::new(SearchResponse {
             json_result: result,
@@ -34,7 +41,7 @@ impl NixDashboard for NixDashboardService {
             tokio::task::spawn_blocking(move || search::nix_package_detail_sync(&req.package_key))
                 .await
                 .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-                .map_err(Status::internal)?;
+                .map_err(search_status)?;
 
         Ok(Response::new(PackageDetailResponse {
             json_result: result,
@@ -51,7 +58,7 @@ impl NixDashboard for NixDashboardService {
         })
         .await
         .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-        .map_err(Status::internal)?;
+        .map_err(search_status)?;
 
         Ok(Response::new(PackageDependenciesResponse {
             json_result: result,

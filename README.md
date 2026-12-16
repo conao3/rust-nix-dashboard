@@ -12,8 +12,8 @@ A GUI frontend for Nix package manager, built with Rust + Tauri + React + TypeSc
 
 ## Features
 
-- **Package Search**: Search nixpkgs repository with `nix search`
-- More features coming soon...
+- **Package Search**: Search nixpkgs for a selected system with `nix search`. Filter the returned packages by name, attribute, version or description without running another Nix command.
+- **Store Inspection**: Show filesystem usage and store entry counts, then filter GC roots by their source or target path. Filtering the list does not modify the store.
 
 ![Package search with the details of the selected package](images/search.png)
 
@@ -31,7 +31,7 @@ Lists the packages of the user profile, with upgrade, remove, history and rollba
 
 ![Nix store usage, GC roots by category, garbage collection and optimisation](images/store.png)
 
-Shows the store usage and the GC roots, and runs garbage collection and store optimisation.
+Shows usage of the filesystem containing `/nix/store` (not the size of the store alone), the number of store entries, and the GC roots. Use **Show Roots** to load the list; the filter covers all returned rows before the display limit is applied. The store also has separate garbage collection and optimisation actions.
 
 ### Settings
 
@@ -114,13 +114,23 @@ This will start the Vite development server and the Tauri desktop application.
 make dev-web
 ```
 
-This will start only the Vite development server at http://localhost:1420. You can open it in your browser. Note that Tauri-specific features (like `nix search`) will not work in browser mode.
+This will start only the Vite development server at http://localhost:1420. You can open it in your browser. The browser uses sample data for Tauri commands and does not run Nix.
 
 ### Build
 
 ```bash
 make build
 ```
+
+### Tests
+
+```bash
+pnpm build
+make typecheck
+CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 make test
+```
+
+The tests use synthetic Nix process output and sample list data. They do not invoke Nix commands, start the desktop app, or mutate the Nix store.
 
 ### Clean
 
@@ -136,7 +146,7 @@ The desktop app also serves the Nix operations over gRPC for external clients (C
 - Schema: `src-tauri/proto/nix_dashboard.proto` (service `nix_dashboard.NixDashboard`)
 - Server reflection is not enabled, so pass the proto file to the client
 
-If the port is already in use, the app keeps running without the gRPC API and logs the error to stderr.
+If the port is already in use, the app keeps running without the gRPC API and logs the error to stderr. Package details and dependencies accept a plain dotted nixpkgs attribute (such as `haskellPackages.mello`) or a full search key (such as `legacyPackages.aarch64-darwin.hello`). A full key keeps its original system. Invalid arguments are returned as gRPC `INVALID_ARGUMENT`; valid searches with no matches return an empty JSON object.
 
 Example with [grpcurl](https://github.com/fullstorydev/grpcurl):
 

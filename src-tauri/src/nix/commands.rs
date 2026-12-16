@@ -13,6 +13,7 @@ pub async fn nix_search(query: String, system: String) -> Result<String, String>
     tokio::task::spawn_blocking(move || search::nix_search_sync(&query, &system))
         .await
         .map_err(|e| format!("Task join error: {}", e))?
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -20,6 +21,7 @@ pub async fn nix_package_detail(package_key: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || search::nix_package_detail_sync(&package_key))
         .await
         .map_err(|e| format!("Task join error: {}", e))?
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -27,6 +29,7 @@ pub async fn nix_package_dependencies(package_key: String) -> Result<String, Str
     tokio::task::spawn_blocking(move || search::nix_package_dependencies_sync(&package_key))
         .await
         .map_err(|e| format!("Task join error: {}", e))?
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

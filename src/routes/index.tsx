@@ -5,6 +5,12 @@ import { revalidateLogic, useForm } from "@tanstack/react-form";
 import { ListBox, ListBoxItem } from "react-aria-components";
 import { invoke } from "../lib/tauri";
 import {
+  externalWebUrl,
+  filterSearchResults,
+  packageAttribute,
+  shellArgument,
+} from "../lib/inspection";
+import {
   ActionButton,
   Button,
   Heading,
@@ -31,11 +37,7 @@ import Copy from "@react-spectrum/s2/icons/Copy";
 import Checkmark from "@react-spectrum/s2/icons/Checkmark";
 import { clsx } from "clsx";
 import * as z from "zod";
-import type {
-  NixSearchResults,
-  NixPackageDetail,
-  NixDerivationShowResult,
-} from "../types/nix";
+import type { NixPackageDetail } from "../types/nix";
 
 export const Route = createFileRoute("/")({
   component: Index,
@@ -49,7 +51,7 @@ const SYSTEMS = [
 ] as const;
 
 const searchForm = z.object({
-  query: z.string().min(1),
+  query: z.string().trim().min(1, "Enter a search pattern.").max(1024),
   system: z.enum([
     "x86_64-linux",
     "aarch64-linux",
@@ -60,11 +62,37 @@ const searchForm = z.object({
 
 type SearchForm = z.infer<typeof searchForm>;
 
+const searchResultsSchema = z.record(
+  z.string(),
+  z.object({
+    pname: z.string(),
+    version: z.string(),
+    description: z
+      .string()
+      .nullish()
+      .transform((value) => value ?? undefined),
+  }),
+);
+
+const derivationsSchema = z.looseObject({
+  derivations: z.record(
+    z.string(),
+    z.looseObject({
+      name: z.string(),
+      system: z.string(),
+      inputs: z.looseObject({ drvs: z.record(z.string(), z.unknown()) }),
+    }),
+  ),
+});
+
 function getStoredSystem(): SearchForm["system"] {
   if (typeof window === "undefined") return "x86_64-linux";
-  const stored = localStorage.getItem("nix-search-system");
-  if (stored && SYSTEMS.some((s) => s.value === stored)) {
-    return stored as SearchForm["system"];
+  try {
+    const stored = localStorage.getItem("nix-search-system");
+    const system = SYSTEMS.find((entry) => entry.value === stored);
+    if (system) return system.value;
+  } catch {
+    // Storage may be disabled. Use the default system.
   }
   return "x86_64-linux";
 }
@@ -87,6 +115,9 @@ type PackageListProps = {
     version: string;
     description?: string;
   }>;
+  total: number;
+  filter: string;
+  onFilterChange: (filter: string) => void;
   selectedKey: string | undefined;
   onSelectionChange: (key: string | undefined) => void;
 };
@@ -94,12 +125,27 @@ type PackageListProps = {
 function PackageList(props: PackageListProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
-      <div className="mb-4 flex-none">
-        <Heading level={2}>Results ({props.items.length})</Heading>
+      <div className="mb-4 flex flex-none flex-col gap-2">
+        <Heading level={2}>Results</Heading>
+        {props.total > 0 && (
+          <TextField
+            label="Filter results"
+            description="Match a name, attribute, version or description."
+            value={props.filter}
+            onChange={props.onFilterChange}
+          />
+        )}
+        <span role="status">
+          {props.items.length} of {props.total} packages
+        </span>
       </div>
       {props.items.length === 0 ? (
         <div className="rounded border border-gray-200 bg-gray-50 p-6 text-center dark:border-gray-700 dark:bg-gray-800/50">
-          <Text>No packages found. Try a different search term.</Text>
+          <Text>
+            {props.total
+              ? "No packages match this filter."
+              : "No packages found. Try a different search term."}
+          </Text>
         </div>
       ) : (
         <ListBox
@@ -109,9 +155,9 @@ function PackageList(props: PackageListProps) {
           selectedKeys={props.selectedKey ? [props.selectedKey] : []}
           onSelectionChange={(keys) => {
             const key = Array.from(keys)[0];
-            if (key) {
-              props.onSelectionChange(String(key));
-            }
+            props.onSelectionChange(
+              key === undefined ? undefined : String(key),
+            );
           }}
           className="flex-1 min-h-0 overflow-auto"
         >
@@ -191,7 +237,11 @@ function CopyButton(props: CopyButtonProps) {
 }
 
 function PackageDetail(props: PackageDetailProps) {
-  const { data: detail, isFetching } = useQuery({
+  const {
+    data: detail,
+    isFetching,
+    error: detailError,
+  } = useQuery({
     queryKey: ["nix-package-detail", props.packageKey],
     queryFn: async () => {
       const resultJson = await invoke<string>("nix_package_detail", {
@@ -201,25 +251,31 @@ function PackageDetail(props: PackageDetailProps) {
     },
   });
 
-  const { data: dependencies, isFetching: isFetchingDeps } = useQuery({
+  const {
+    data: dependencies,
+    isFetching: isFetchingDeps,
+    error: dependenciesError,
+  } = useQuery({
     queryKey: ["nix-package-dependencies", props.packageKey],
     queryFn: async () => {
       const resultJson = await invoke<string>("nix_package_dependencies", {
         packageKey: props.packageKey,
       });
-      return JSON.parse(resultJson) as NixDerivationShowResult;
+      return derivationsSchema.parse(JSON.parse(resultJson));
     },
   });
 
-  const packageName =
-    props.packageKey.split(".").slice(2).join(".") || props.pname;
-
-  const commands = {
-    profile: `nix profile install nixpkgs#${packageName}`,
-    nixos: `environment.systemPackages = [ pkgs.${packageName} ];`,
-    shell: `nix-shell -p ${packageName}`,
-    env: `nix-env -iA nixpkgs.${packageName}`,
-  };
+  const packageName = packageAttribute(props.packageKey);
+  const homepage = externalWebUrl(detail?.homepage);
+  const changelog = externalWebUrl(detail?.changelog);
+  const commands = packageName
+    ? {
+        profile: `nix profile install ${shellArgument(`nixpkgs#${packageName}`)}`,
+        nixos: `environment.systemPackages = [ pkgs.${packageName} ];`,
+        shell: `nix-shell -p ${shellArgument(packageName)}`,
+        env: `nix-env -iA ${shellArgument(`nixpkgs.${packageName}`)}`,
+      }
+    : undefined;
 
   function extractPackageName(path: string) {
     const parts = path.split("/");
@@ -227,7 +283,7 @@ function PackageDetail(props: PackageDetailProps) {
     return lastPart.replace(/^[a-z0-9]+-/, "").replace(/\.drv$/, "");
   }
 
-  function buildDependencyTree(drvResult: NixDerivationShowResult) {
+  function buildDependencyTree(drvResult: z.infer<typeof derivationsSchema>) {
     if (!drvResult) return null;
 
     const drvEntries = Object.entries(drvResult.derivations);
@@ -299,6 +355,11 @@ function PackageDetail(props: PackageDetailProps) {
             </Text>
           </div>
         )}
+        {detailError && (
+          <p role="alert">
+            Could not load package metadata: {String(detailError)}
+          </p>
+        )}
         {!isFetching && (
           <div className="flex flex-col gap-4">
             {detail &&
@@ -363,14 +424,14 @@ function PackageDetail(props: PackageDetailProps) {
             </div>
             <div>
               <div className="text-sm font-semibold mb-1">Homepage</div>
-              {detail?.homepage ? (
+              {homepage ? (
                 <a
-                  href={detail.homepage}
+                  href={homepage}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-blue-600 dark:text-blue-400 hover:underline"
                 >
-                  {detail.homepage}
+                  {homepage}
                 </a>
               ) : (
                 <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
@@ -380,14 +441,14 @@ function PackageDetail(props: PackageDetailProps) {
             </div>
             <div>
               <div className="text-sm font-semibold mb-1">Changelog</div>
-              {detail?.changelog ? (
+              {changelog ? (
                 <a
-                  href={detail.changelog}
+                  href={changelog}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-blue-600 dark:text-blue-400 hover:underline"
                 >
-                  {detail.changelog}
+                  {changelog}
                 </a>
               ) : (
                 <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
@@ -465,6 +526,10 @@ function PackageDetail(props: PackageDetailProps) {
                     Loading dependencies...
                   </Text>
                 </div>
+              ) : dependenciesError ? (
+                <p role="alert">
+                  Could not load build dependencies: {String(dependenciesError)}
+                </p>
               ) : dependencies &&
                 Object.keys(dependencies.derivations).length > 0 ? (
                 <Accordion>
@@ -495,49 +560,53 @@ function PackageDetail(props: PackageDetailProps) {
                 </Text>
               )}
             </div>
-            <div>
-              <div className="text-sm font-semibold mb-2">Install Commands</div>
-              <Tabs defaultSelectedKey="profile" aria-label="Install methods">
-                <TabList>
-                  <Tab id="profile">nix profile</Tab>
-                  <Tab id="nixos">NixOS Config</Tab>
-                  <Tab id="shell">nix-shell</Tab>
-                  <Tab id="env">nix-env</Tab>
-                </TabList>
-                <TabPanel id="profile">
-                  <div className="flex items-center gap-2 pt-3">
-                    <code className="flex-1 rounded bg-gray-100 px-3 py-2 text-sm dark:bg-gray-800">
-                      {commands.profile}
-                    </code>
-                    <CopyButton command={commands.profile} />
-                  </div>
-                </TabPanel>
-                <TabPanel id="nixos">
-                  <div className="flex items-center gap-2 pt-3">
-                    <code className="flex-1 rounded bg-gray-100 px-3 py-2 text-sm dark:bg-gray-800">
-                      {commands.nixos}
-                    </code>
-                    <CopyButton command={commands.nixos} />
-                  </div>
-                </TabPanel>
-                <TabPanel id="shell">
-                  <div className="flex items-center gap-2 pt-3">
-                    <code className="flex-1 rounded bg-gray-100 px-3 py-2 text-sm dark:bg-gray-800">
-                      {commands.shell}
-                    </code>
-                    <CopyButton command={commands.shell} />
-                  </div>
-                </TabPanel>
-                <TabPanel id="env">
-                  <div className="flex items-center gap-2 pt-3">
-                    <code className="flex-1 rounded bg-gray-100 px-3 py-2 text-sm dark:bg-gray-800">
-                      {commands.env}
-                    </code>
-                    <CopyButton command={commands.env} />
-                  </div>
-                </TabPanel>
-              </Tabs>
-            </div>
+            {commands && (
+              <div>
+                <div className="text-sm font-semibold mb-2">
+                  Install Commands
+                </div>
+                <Tabs defaultSelectedKey="profile" aria-label="Install methods">
+                  <TabList>
+                    <Tab id="profile">nix profile</Tab>
+                    <Tab id="nixos">NixOS Config</Tab>
+                    <Tab id="shell">nix-shell</Tab>
+                    <Tab id="env">nix-env</Tab>
+                  </TabList>
+                  <TabPanel id="profile">
+                    <div className="flex items-center gap-2 pt-3">
+                      <code className="flex-1 rounded bg-gray-100 px-3 py-2 text-sm dark:bg-gray-800">
+                        {commands.profile}
+                      </code>
+                      <CopyButton command={commands.profile} />
+                    </div>
+                  </TabPanel>
+                  <TabPanel id="nixos">
+                    <div className="flex items-center gap-2 pt-3">
+                      <code className="flex-1 rounded bg-gray-100 px-3 py-2 text-sm dark:bg-gray-800">
+                        {commands.nixos}
+                      </code>
+                      <CopyButton command={commands.nixos} />
+                    </div>
+                  </TabPanel>
+                  <TabPanel id="shell">
+                    <div className="flex items-center gap-2 pt-3">
+                      <code className="flex-1 rounded bg-gray-100 px-3 py-2 text-sm dark:bg-gray-800">
+                        {commands.shell}
+                      </code>
+                      <CopyButton command={commands.shell} />
+                    </div>
+                  </TabPanel>
+                  <TabPanel id="env">
+                    <div className="flex items-center gap-2 pt-3">
+                      <code className="flex-1 rounded bg-gray-100 px-3 py-2 text-sm dark:bg-gray-800">
+                        {commands.env}
+                      </code>
+                      <CopyButton command={commands.env} />
+                    </div>
+                  </TabPanel>
+                </Tabs>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -553,9 +622,12 @@ function SearchForm(props: SearchFormProps) {
       onDynamic: searchForm,
     },
     onSubmit: async ({ value }) => {
-      if (!value.query.trim()) return;
-      localStorage.setItem("nix-search-system", value.system);
-      props.onSearch({ query: value.query, system: value.system });
+      props.onSearch({ query: value.query.trim(), system: value.system });
+      try {
+        localStorage.setItem("nix-search-system", value.system);
+      } catch {
+        // Storage may be disabled. It should not stop a search.
+      }
     },
   });
 
@@ -644,11 +716,13 @@ function Index() {
     system: string;
   } | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | undefined>();
+  const [filter, setFilter] = useState("");
 
   const {
     data: results,
     error,
     isFetching,
+    refetch,
   } = useQuery({
     queryKey: ["nix-search", searchParams?.query, searchParams?.system],
     queryFn: async () => {
@@ -657,22 +731,28 @@ function Index() {
         query: searchParams.query,
         system: searchParams.system,
       });
-      return JSON.parse(resultJson) as NixSearchResults;
+      return searchResultsSchema.parse(JSON.parse(resultJson));
     },
     enabled: !!searchParams && searchParams.query.trim().length > 0,
   });
 
   const items = useMemo(
-    () =>
-      results
-        ? Object.entries(results).map(([key, pkg]) => ({
-            id: key,
-            key,
-            ...pkg,
-          }))
-        : [],
-    [results],
+    () => filterSearchResults(results ?? {}, filter),
+    [results, filter],
   );
+
+  function startSearch(params: NonNullable<typeof searchParams>) {
+    setSelectedKey(undefined);
+    setFilter("");
+    if (
+      searchParams?.query === params.query &&
+      searchParams.system === params.system
+    ) {
+      void refetch();
+    } else {
+      setSearchParams(params);
+    }
+  }
 
   const selectedItem = useMemo(
     () => items.find((item) => item.id === selectedKey) || null,
@@ -681,7 +761,7 @@ function Index() {
 
   return (
     <div className="flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-6">
-      <SearchForm onSearch={setSearchParams} isFetching={isFetching} />
+      <SearchForm onSearch={startSearch} isFetching={isFetching} />
 
       {isFetching && (
         <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
@@ -697,7 +777,10 @@ function Index() {
 
       {error && (
         <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
-          <div className="rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
+          <div
+            role="alert"
+            className="rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20"
+          >
             <Text>{String(error)}</Text>
           </div>
         </div>
@@ -722,7 +805,10 @@ function Index() {
         <div className="flex min-h-0 flex-1 gap-6">
           <PackageList
             items={items}
-            selectedKey={selectedKey}
+            total={Object.keys(results).length}
+            filter={filter}
+            onFilterChange={setFilter}
+            selectedKey={selectedItem?.id}
             onSelectionChange={setSelectedKey}
           />
           {selectedItem && (

@@ -100,5 +100,6 @@ export interface NixGcRootsCategory {
 
 export interface NixGcRootsSummary {
   total: number;
+  ignoredLines?: number;
   categories: Record<string, NixGcRootsCategory>;
 }

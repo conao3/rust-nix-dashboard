@@ -2,10 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
+import { filterGcRoots } from "../lib/inspection";
 import {
   Button,
   Heading,
   Text,
+  TextField,
   ProgressCircle,
   Accordion,
   AccordionItem,
@@ -26,8 +28,14 @@ function Store() {
   const [gcOutput, setGcOutput] = useState<string>("");
   const [optimiseOutput, setOptimiseOutput] = useState<string>("");
   const [showGcRoots, setShowGcRoots] = useState(false);
+  const [rootFilter, setRootFilter] = useState("");
 
-  const { data: storeStats, isFetching: isFetchingStats } = useQuery({
+  const {
+    data: storeStats,
+    error: statsError,
+    refetch: refetchStats,
+    isFetching: isFetchingStats,
+  } = useQuery({
     queryKey: ["nix-store-stats"],
     queryFn: async () => {
       const resultJson = await invoke<string>("nix_store_stats");
@@ -38,6 +46,7 @@ function Store() {
   const {
     data: gcRootsSummary,
     isFetching: isFetchingGcRoots,
+    error: rootsError,
     refetch: refetchGcRoots,
   } = useQuery({
     queryKey: ["nix-store-gc-roots"],
@@ -53,9 +62,11 @@ function Store() {
       const result = await invoke<string>("nix_store_gc", { dryRun: true });
       return result;
     },
-    onSuccess: (data) => {
-      setGcOutput(data);
+    onMutate: () => {
+      gcMutation.reset();
+      setGcOutput("");
     },
+    onSuccess: setGcOutput,
   });
 
   const gcMutation = useMutation({
@@ -63,9 +74,14 @@ function Store() {
       const result = await invoke<string>("nix_store_gc", { dryRun: false });
       return result;
     },
+    onMutate: () => {
+      gcDryRunMutation.reset();
+      setGcOutput("");
+    },
     onSuccess: (data) => {
       setGcOutput(data);
-      queryClient.invalidateQueries({ queryKey: ["nix-store-stats"] });
+      void queryClient.invalidateQueries({ queryKey: ["nix-store-stats"] });
+      void queryClient.invalidateQueries({ queryKey: ["nix-store-gc-roots"] });
     },
   });
 
@@ -74,20 +90,26 @@ function Store() {
       const result = await invoke<string>("nix_store_optimise");
       return result;
     },
+    onMutate: () => setOptimiseOutput(""),
     onSuccess: (data) => {
       setOptimiseOutput(data);
+      void queryClient.invalidateQueries({ queryKey: ["nix-store-stats"] });
     },
   });
 
-  const gcOutputHtml = useMemo(() => {
-    if (!gcOutput) return "";
-    return Anser.ansiToHtml(gcOutput, { use_classes: false });
-  }, [gcOutput]);
-
-  const optimiseOutputHtml = useMemo(() => {
-    if (!optimiseOutput) return "";
-    return Anser.ansiToHtml(optimiseOutput, { use_classes: false });
-  }, [optimiseOutput]);
+  const categories = useMemo(
+    () => (gcRootsSummary ? filterGcRoots(gcRootsSummary, rootFilter) : []),
+    [gcRootsSummary, rootFilter],
+  );
+  const matchingRoots = categories.reduce(
+    (total, category) => total + category.count,
+    0,
+  );
+  const gcError = gcMutation.error ?? gcDryRunMutation.error;
+  const storeOperationPending =
+    gcDryRunMutation.isPending ||
+    gcMutation.isPending ||
+    optimiseMutation.isPending;
 
   return (
     <div className="flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-6">
@@ -109,10 +131,22 @@ function Store() {
             <Text>Loading store information...</Text>
           </div>
         )}
-        {!isFetchingStats && storeStats && (
+        {statsError && (
+          <div className="flex flex-col items-start gap-2">
+            <p role="alert">
+              Could not load store information: {String(statsError)}
+            </p>
+            <Button variant="secondary" onPress={() => void refetchStats()}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {storeStats && (
           <div className="flex flex-col gap-3">
             <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
-              <div className="mb-2 text-sm font-semibold">Disk Usage</div>
+              <div className="mb-2 text-sm font-semibold">
+                Store Filesystem Usage
+              </div>
               <div className="text-2xl font-bold">
                 {filesize(storeStats.usedBytes, { standard: "jedec" })}
               </div>
@@ -138,12 +172,9 @@ function Store() {
           <Heading level={2}>GC Roots</Heading>
           <Button
             variant="secondary"
-            onPress={() => {
-              setShowGcRoots(!showGcRoots);
-              if (!showGcRoots) {
-                refetchGcRoots();
-              }
-            }}
+            aria-expanded={showGcRoots}
+            aria-controls="gc-roots-panel"
+            onPress={() => setShowGcRoots((shown) => !shown)}
           >
             {showGcRoots ? "Hide Roots" : "Show Roots"}
           </Button>
@@ -153,58 +184,97 @@ function Store() {
             GC roots prevent store paths from being garbage collected.
           </Text>
         </div>
-        {showGcRoots && (
-          <div>
-            {isFetchingGcRoots && (
-              <div className="flex items-center gap-3 rounded border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
-                <ProgressCircle
-                  aria-label="Loading GC roots"
-                  isIndeterminate
-                  size="S"
-                />
-                <Text>Loading GC roots...</Text>
-              </div>
-            )}
-            {!isFetchingGcRoots && gcRootsSummary && (
-              <div className="flex flex-col gap-3">
-                <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
-                  <div className="mb-2 text-sm font-semibold">
-                    Total GC Roots
-                  </div>
-                  <div className="text-2xl font-bold">
-                    {gcRootsSummary.total.toLocaleString()}
-                  </div>
+        <div id="gc-roots-panel" hidden={!showGcRoots}>
+          {showGcRoots && (
+            <>
+              {isFetchingGcRoots && (
+                <div className="flex items-center gap-3 rounded border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
+                  <ProgressCircle
+                    aria-label="Loading GC roots"
+                    isIndeterminate
+                    size="S"
+                  />
+                  <Text>Loading GC roots...</Text>
                 </div>
-                <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
-                  <div className="mb-3 text-sm font-semibold">
-                    Categories Breakdown
-                  </div>
-                  <Accordion>
-                    {Object.entries(gcRootsSummary.categories)
-                      .sort((a, b) => b[1].count - a[1].count)
-                      .map(([category, data]) => (
-                        <AccordionItem key={category} id={category}>
-                          <AccordionItemTitle>
-                            <div>{category}</div>
-                            <Badge>{data.count.toLocaleString()}</Badge>
-                          </AccordionItemTitle>
-                          <AccordionItemPanel>
-                            <div className="max-h-64 overflow-auto rounded border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-900">
-                              <pre className="whitespace-pre-wrap text-xs font-mono">
-                                {data.items.slice(0, 100).join("\n")}
-                                {data.items.length > 100 &&
-                                  `\n\n... and ${data.items.length - 100} more`}
-                              </pre>
-                            </div>
-                          </AccordionItemPanel>
-                        </AccordionItem>
-                      ))}
-                  </Accordion>
+              )}
+              {rootsError && (
+                <div className="flex flex-col items-start gap-2">
+                  <p role="alert">
+                    Could not load GC roots: {String(rootsError)}
+                  </p>
+                  <Button
+                    variant="secondary"
+                    onPress={() => void refetchGcRoots()}
+                  >
+                    Retry
+                  </Button>
                 </div>
-              </div>
-            )}
-          </div>
-        )}
+              )}
+              {gcRootsSummary && (
+                <div className="flex flex-col gap-3">
+                  <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
+                    <div className="mb-2 text-sm font-semibold">
+                      Total GC Roots
+                    </div>
+                    <div className="text-2xl font-bold">
+                      {gcRootsSummary.total.toLocaleString()}
+                    </div>
+                  </div>
+                  {!!gcRootsSummary.ignoredLines && (
+                    <p role="status">
+                      Skipped {gcRootsSummary.ignoredLines.toLocaleString()}{" "}
+                      unrecognised output lines.
+                    </p>
+                  )}
+                  {gcRootsSummary.total > 0 && (
+                    <TextField
+                      label="Filter GC roots"
+                      description="Match a source or target path."
+                      value={rootFilter}
+                      onChange={setRootFilter}
+                    />
+                  )}
+                  <p role="status">
+                    {matchingRoots.toLocaleString()} of{" "}
+                    {gcRootsSummary.total.toLocaleString()} roots
+                  </p>
+                  {categories.length === 0 ? (
+                    <Text>
+                      {gcRootsSummary.total
+                        ? "No roots match this filter."
+                        : "No GC roots reported."}
+                    </Text>
+                  ) : (
+                    <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
+                      <div className="mb-3 text-sm font-semibold">
+                        Categories Breakdown
+                      </div>
+                      <Accordion>
+                        {categories.map(({ name, count, items }) => (
+                          <AccordionItem key={name} id={name}>
+                            <AccordionItemTitle>
+                              <div>{name}</div>
+                              <Badge>{count.toLocaleString()}</Badge>
+                            </AccordionItemTitle>
+                            <AccordionItemPanel>
+                              <div className="max-h-64 overflow-auto rounded border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-900">
+                                <pre className="whitespace-pre-wrap text-xs font-mono">
+                                  {items.slice(0, 100).join("\n")}
+                                  {items.length > 100 &&
+                                    `\n\n... and ${items.length - 100} more`}
+                                </pre>
+                              </div>
+                            </AccordionItemPanel>
+                          </AccordionItem>
+                        ))}
+                      </Accordion>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
@@ -214,6 +284,7 @@ function Store() {
             <Button
               variant="secondary"
               onPress={() => gcDryRunMutation.mutate()}
+              isDisabled={storeOperationPending && !gcDryRunMutation.isPending}
               isPending={gcDryRunMutation.isPending}
             >
               Preview (Dry Run)
@@ -221,6 +292,7 @@ function Store() {
             <Button
               variant="negative"
               onPress={() => gcMutation.mutate()}
+              isDisabled={storeOperationPending && !gcMutation.isPending}
               isPending={gcMutation.isPending}
             >
               Run GC
@@ -240,12 +312,14 @@ function Store() {
             <Text>Running garbage collection...</Text>
           </div>
         )}
+        {gcError && (
+          <p role="alert">Garbage collection failed: {String(gcError)}</p>
+        )}
         {gcOutput && (
           <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
-            <pre
-              className="whitespace-pre-wrap text-sm font-mono"
-              dangerouslySetInnerHTML={{ __html: gcOutputHtml }}
-            />
+            <pre className="whitespace-pre-wrap text-sm font-mono">
+              {Anser.ansiToText(gcOutput)}
+            </pre>
           </div>
         )}
       </div>
@@ -256,6 +330,7 @@ function Store() {
           <Button
             variant="accent"
             onPress={() => optimiseMutation.mutate()}
+            isDisabled={storeOperationPending && !optimiseMutation.isPending}
             isPending={optimiseMutation.isPending}
           >
             Optimise Store
@@ -276,12 +351,16 @@ function Store() {
             <Text>Optimising store...</Text>
           </div>
         )}
+        {optimiseMutation.error && (
+          <p role="alert">
+            Store optimisation failed: {String(optimiseMutation.error)}
+          </p>
+        )}
         {optimiseOutput && (
           <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
-            <pre
-              className="whitespace-pre-wrap text-sm font-mono"
-              dangerouslySetInnerHTML={{ __html: optimiseOutputHtml }}
-            />
+            <pre className="whitespace-pre-wrap text-sm font-mono">
+              {Anser.ansiToText(optimiseOutput)}
+            </pre>
           </div>
         )}
       </div>
