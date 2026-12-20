@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/banner.png" alt="Rust Nix Dashboard: A desktop app to search and manage Nix packages and the Nix store" width="880"></p>
+<p align="center"><img src="docs/assets/banner.png" alt="nix-dashboard: A desktop app to search and manage Nix packages and the Nix store" width="880"></p>
 
 <p align="center"><strong>A desktop app to search and manage Nix packages and the Nix store</strong></p>
 
@@ -6,7 +6,7 @@
 
 <p align="center"><a href="#screens">Screens</a> | <a href="#setup">Setup</a> | <a href="#development">Development</a> | <a href="#grpc-api">gRPC API</a></p>
 
-<h1>Rust Nix Dashboard</h1>
+<h1>nix-dashboard</h1>
 
 A GUI frontend for Nix package manager, built with Rust + Tauri + React + TypeScript + TanStack Router + Tailwind CSS + Nix.
 
