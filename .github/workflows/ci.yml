@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: '26'
       - uses: pnpm/action-setup@v6.1.1
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install
       - name: Install Tauri build dependencies
         run: |
           sudo apt-get update
