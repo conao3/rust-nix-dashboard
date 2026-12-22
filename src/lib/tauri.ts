@@ -1,8 +1,8 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
-import type { NixDerivationShowResult } from "../types/nix";
+import type { NixDerivationShowResult, NixPackage } from "../types/nix";
 
-const MOCK_NIX_SEARCH_RESULTS = {
-  "legacyPackages.x86_64-linux.hello": {
+const MOCK_PACKAGES: Record<string, NixPackage> = {
+  hello: {
     pname: "hello",
     version: "2.12.1",
     description: "A program that produces a familiar, friendly greeting",
@@ -12,7 +12,7 @@ const MOCK_NIX_SEARCH_RESULTS = {
     license: "GPL-3.0-or-later",
     platforms: ["x86_64-linux", "aarch64-linux", "x86_64-darwin"],
   },
-  "legacyPackages.x86_64-linux.git": {
+  git: {
     pname: "git",
     version: "2.43.0",
     description: "Distributed version control system",
@@ -27,7 +27,7 @@ const MOCK_NIX_SEARCH_RESULTS = {
       "aarch64-darwin",
     ],
   },
-  "legacyPackages.x86_64-linux.vim": {
+  vim: {
     pname: "vim",
     version: "9.0.2116",
     description: "The most popular clone of the VI editor",
@@ -42,7 +42,7 @@ const MOCK_NIX_SEARCH_RESULTS = {
       "aarch64-darwin",
     ],
   },
-  "legacyPackages.x86_64-linux.emacs": {
+  emacs: {
     pname: "emacs",
     version: "29.1",
     description: "The extensible, customizable GNU text editor",
@@ -57,7 +57,7 @@ const MOCK_NIX_SEARCH_RESULTS = {
       "aarch64-darwin",
     ],
   },
-  "legacyPackages.x86_64-linux.python3": {
+  python3: {
     pname: "python3",
     version: "3.11.6",
     description: "A high-level dynamically-typed programming language",
@@ -72,7 +72,7 @@ const MOCK_NIX_SEARCH_RESULTS = {
       "aarch64-darwin",
     ],
   },
-  "legacyPackages.x86_64-linux.nodejs": {
+  nodejs: {
     pname: "nodejs",
     version: "20.10.0",
     description: "Event-driven I/O framework for the V8 JavaScript engine",
@@ -87,7 +87,7 @@ const MOCK_NIX_SEARCH_RESULTS = {
       "aarch64-darwin",
     ],
   },
-  "legacyPackages.x86_64-linux.rust": {
+  rust: {
     pname: "rust",
     version: "1.74.1",
     description: "A safe, concurrent, practical language",
@@ -102,7 +102,7 @@ const MOCK_NIX_SEARCH_RESULTS = {
       "aarch64-darwin",
     ],
   },
-  "legacyPackages.x86_64-linux.gcc": {
+  gcc: {
     pname: "gcc",
     version: "13.2.0",
     description: "GNU Compiler Collection, version 13.2.0",
@@ -117,7 +117,7 @@ const MOCK_NIX_SEARCH_RESULTS = {
       "aarch64-darwin",
     ],
   },
-  "legacyPackages.x86_64-linux.firefox": {
+  firefox: {
     pname: "firefox",
     version: "121.0",
     description: "A web browser built from Firefox source tree",
@@ -127,7 +127,7 @@ const MOCK_NIX_SEARCH_RESULTS = {
     license: "MPL-2.0",
     platforms: ["x86_64-linux", "aarch64-linux"],
   },
-  "legacyPackages.x86_64-linux.vscode": {
+  vscode: {
     pname: "vscode",
     version: "1.85.1",
     description: "Open source source code editor developed by Microsoft",
@@ -164,7 +164,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     broken?: boolean;
   }
 > = {
-  "legacyPackages.x86_64-linux.hello": {
+  hello: {
     name: "hello-2.12.1",
     description: "A program that produces a familiar, friendly greeting",
     longDescription:
@@ -181,7 +181,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     available: true,
     broken: false,
   },
-  "legacyPackages.x86_64-linux.git": {
+  git: {
     name: "git-2.43.0",
     description: "Distributed version control system",
     longDescription:
@@ -203,7 +203,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     available: true,
     broken: false,
   },
-  "legacyPackages.x86_64-linux.vim": {
+  vim: {
     name: "vim-9.0.2116",
     description: "The most popular clone of the VI editor",
     longDescription:
@@ -224,7 +224,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     available: true,
     broken: false,
   },
-  "legacyPackages.x86_64-linux.emacs": {
+  emacs: {
     name: "emacs-29.1",
     description: "The extensible, customizable GNU text editor",
     longDescription:
@@ -246,7 +246,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     available: true,
     broken: false,
   },
-  "legacyPackages.x86_64-linux.python3": {
+  python3: {
     name: "python3-3.11.6",
     description: "A high-level dynamically-typed programming language",
     longDescription:
@@ -268,7 +268,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     available: true,
     broken: false,
   },
-  "legacyPackages.x86_64-linux.nodejs": {
+  nodejs: {
     name: "nodejs-20.10.0",
     description: "Event-driven I/O framework for the V8 JavaScript engine",
     longDescription:
@@ -290,7 +290,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     available: true,
     broken: false,
   },
-  "legacyPackages.x86_64-linux.rust": {
+  rust: {
     name: "rust-1.74.1",
     description: "A safe, concurrent, practical language",
     longDescription:
@@ -312,7 +312,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     available: true,
     broken: false,
   },
-  "legacyPackages.x86_64-linux.gcc": {
+  gcc: {
     name: "gcc-13.2.0",
     description: "GNU Compiler Collection, version 13.2.0",
     longDescription:
@@ -334,7 +334,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     available: true,
     broken: false,
   },
-  "legacyPackages.x86_64-linux.firefox": {
+  firefox: {
     name: "firefox-121.0",
     description: "A web browser built from Firefox source tree",
     longDescription:
@@ -351,7 +351,7 @@ const MOCK_PACKAGE_DETAILS: Record<
     available: true,
     broken: false,
   },
-  "legacyPackages.x86_64-linux.vscode": {
+  vscode: {
     name: "vscode-1.85.1",
     description: "Open source source code editor developed by Microsoft",
     longDescription:
@@ -375,12 +375,27 @@ const MOCK_PACKAGE_DETAILS: Record<
   },
 };
 
-const MOCK_DEPENDENCIES: Record<string, NixDerivationShowResult> = {
-  "legacyPackages.x86_64-linux.hello": {
+function parseMockKey(packageKey: string): { attr: string; system: string } {
+  const match = /^(?:legacyPackages|packages)\.([^.]+)\.(.+)$/.exec(packageKey);
+  if (match) {
+    return { system: match[1], attr: match[2] };
+  }
+  return { system: "x86_64-linux", attr: packageKey };
+}
+
+function buildMockDependencies(
+  attr: string,
+  system: string,
+): NixDerivationShowResult | undefined {
+  const pkg = MOCK_PACKAGES[attr];
+  if (!pkg) return undefined;
+  const drvName = `${pkg.pname}-${pkg.version}`;
+  const mainDrvKey = `c7xq1hry7mx5rxr1vqwf7dhphpd7hl29-${drvName}.drv`;
+  return {
     derivations: {
-      "c7xq1hry7mx5rxr1vqwf7dhphpd7hl29-hello-2.12.2.drv": {
-        name: "hello-2.12.2",
-        system: "x86_64-linux",
+      [mainDrvKey]: {
+        name: drvName,
+        system,
         builder:
           "/nix/store/f15k3dpilmiyv6zgpib289rnjykgr1r4-bash-5.3p9/bin/bash",
         args: [],
@@ -404,15 +419,44 @@ const MOCK_DEPENDENCIES: Record<string, NixDerivationShowResult> = {
         },
         outputs: {
           out: {
-            path: "mi08jhbcjib1i1kgvbd0fxn2yrnzdv4a-hello-2.12.2",
+            path: `mi08jhbcjib1i1kgvbd0fxn2yrnzdv4a-${drvName}`,
           },
         },
         version: 4,
       },
     },
     version: 4,
-  },
-};
+  };
+}
+
+function filterMockSearch(
+  query: string,
+  system: string,
+): Record<string, NixPackage> {
+  const pattern = query.trim();
+  let matcher: (text: string) => boolean;
+  try {
+    const regex = new RegExp(pattern, "i");
+    matcher = (text) => regex.test(text);
+  } catch {
+    const lower = pattern.toLowerCase();
+    matcher = (text) => text.toLowerCase().includes(lower);
+  }
+
+  const results: Record<string, NixPackage> = {};
+  for (const [attr, pkg] of Object.entries(MOCK_PACKAGES)) {
+    const fullKey = `legacyPackages.${system}.${attr}`;
+    if (
+      !pattern ||
+      matcher(attr) ||
+      matcher(pkg.pname) ||
+      matcher(pkg.description ?? "")
+    ) {
+      results[fullKey] = pkg;
+    }
+  }
+  return results;
+}
 
 const MOCK_PROFILE_LIST = {
   elements: {
@@ -424,7 +468,7 @@ const MOCK_PROFILE_LIST = {
     git: {
       active: true,
       priority: 5,
-      storePaths: ["/nix/store/xyz789-git-2.43.0"],
+      storePaths: ["/nix/store/0123456789abcdfghijklmnpqrsvwxyz-git-2.43.0"],
     },
   },
   version: 3,
@@ -436,44 +480,48 @@ export async function invoke<T>(
 ): Promise<T> {
   if (!("__TAURI_INTERNALS__" in window)) {
     if (cmd === "nix_search") {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      console.log("Mock search with system:", args?.system);
-      return JSON.stringify(MOCK_NIX_SEARCH_RESULTS) as T;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const query = typeof args?.query === "string" ? args.query : "";
+      const system =
+        typeof args?.system === "string" && args.system
+          ? args.system
+          : "x86_64-linux";
+      return JSON.stringify(filterMockSearch(query, system)) as T;
     }
     if (cmd === "nix_package_detail") {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const packageKey = args?.packageKey as string;
-      const detail = MOCK_PACKAGE_DETAILS[packageKey];
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const packageKey = String(args?.packageKey ?? "");
+      const { attr } = parseMockKey(packageKey);
+      const detail = MOCK_PACKAGE_DETAILS[attr];
       if (!detail) {
         throw new Error(`Package not found: ${packageKey}`);
       }
       return JSON.stringify(detail) as T;
     }
     if (cmd === "nix_package_dependencies") {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const packageKey = args?.packageKey as string;
-      const deps = MOCK_DEPENDENCIES[packageKey];
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const packageKey = String(args?.packageKey ?? "");
+      const { attr, system } = parseMockKey(packageKey);
+      const deps = buildMockDependencies(attr, system);
       if (!deps) {
         throw new Error(`Dependencies not found: ${packageKey}`);
       }
       return JSON.stringify(deps) as T;
     }
     if (cmd === "nix_profile_list") {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       return JSON.stringify(MOCK_PROFILE_LIST) as T;
     }
     if (cmd === "nix_profile_remove") {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      console.log("Mock removing profile index:", args?.index);
+      await new Promise((resolve) => setTimeout(resolve, 300));
       return "Package removed successfully" as T;
     }
     if (cmd === "nix_profile_upgrade") {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      console.log("Mock upgrading profile index:", args?.index);
+      await new Promise((resolve) => setTimeout(resolve, 500));
       return "Package upgraded successfully" as T;
     }
     if (cmd === "nix_profile_history") {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       return `Version 1 (current):
   Added packages:
     - hello-2.12.2
@@ -484,12 +532,11 @@ Version 2:
     - hello-2.12.2` as T;
     }
     if (cmd === "nix_profile_rollback") {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      console.log("Mock rolling back profile");
+      await new Promise((resolve) => setTimeout(resolve, 300));
       return "Rolled back to previous generation" as T;
     }
     if (cmd === "nix_store_gc") {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await new Promise((resolve) => setTimeout(resolve, 500));
       const dryRun = args?.dryRun;
       if (dryRun) {
         return `finding garbage collector roots...
@@ -504,12 +551,12 @@ deleting '/nix/store/def456-unused-package-1.0'
 2 store paths deleted, 45.6 MiB freed` as T;
     }
     if (cmd === "nix_store_optimise") {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await new Promise((resolve) => setTimeout(resolve, 500));
       return `optimising store...
 123.4 MiB freed by hard-linking 456 files` as T;
     }
     if (cmd === "nix_store_info") {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       return "12G\t/nix/store" as T;
     }
     if (cmd === "nix_store_stats") {
@@ -520,15 +567,15 @@ deleting '/nix/store/def456-unused-package-1.0'
       }) as T;
     }
     if (cmd === "nix_store_gc_roots") {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       return JSON.stringify({
         total: 19666,
         categories: {
           "Development directories": {
             count: 406,
             items: [
-              "/home/conao/dev/project1/.direnv/flake-profile -> /nix/store/abc123-env",
-              "/home/conao/dev/project2/.direnv/flake-profile -> /nix/store/def456-env",
+              "/home/example/dev/project1/.direnv/flake-profile -> /nix/store/abc123-env",
+              "/home/example/dev/project2/.direnv/flake-profile -> /nix/store/def456-env",
             ],
           },
           "Temporary roots": {
@@ -555,20 +602,20 @@ deleting '/nix/store/def456-unused-package-1.0'
           "User profiles": {
             count: 89,
             items: [
-              "/home/conao/.local/state/nix/profiles/profile -> /nix/store/user123-profile",
+              "/home/example/.local/state/nix/profiles/profile -> /nix/store/user123-profile",
             ],
           },
           "Home Manager": {
             count: 41,
             items: [
-              "/home/conao/.local/state/home-manager/gcroots/current-home -> /nix/store/hm123-gen",
-              "/home/conao/.local/state/nix/profiles/home-manager-47-link -> /nix/store/hm456-gen",
+              "/home/example/.local/state/home-manager/gcroots/current-home -> /nix/store/hm123-gen",
+              "/home/example/.local/state/nix/profiles/home-manager-47-link -> /nix/store/hm456-gen",
             ],
           },
           "Cache directories": {
             count: 234,
             items: [
-              "/home/conao/.cache/nix/flake-registry.json -> /nix/store/cache123-registry",
+              "/home/example/.cache/nix/flake-registry.json -> /nix/store/cache123-registry",
             ],
           },
           "GC roots": {
@@ -584,7 +631,7 @@ deleting '/nix/store/def456-unused-package-1.0'
           "Home directory": {
             count: 456,
             items: [
-              "/home/conao/.config/app/link -> /nix/store/home123-config",
+              "/home/example/.config/app/link -> /nix/store/home123-config",
             ],
           },
           Other: {
@@ -599,8 +646,8 @@ deleting '/nix/store/def456-unused-package-1.0'
       return JSON.stringify({
         systemArchitecture: "x86_64-linux",
         nixosRebuild: {
-          flakePath: "~/dev/repos/nixos-configuration",
-          hostname: "conao-nixos-helios",
+          flakePath: "/home/example/nixos-config",
+          hostname: "nixos-host",
           preCommands: ["nix flake update", "git add ."],
           rebuildOptions: [
             "--log-format",
@@ -614,12 +661,11 @@ deleting '/nix/store/def456-unused-package-1.0'
       }) as T;
     }
     if (cmd === "save_config") {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      console.log("Mock saving config:", args?.configJson);
+      await new Promise((resolve) => setTimeout(resolve, 150));
       return "Config saved successfully" as T;
     }
     throw new Error(
-      "Tauri is not available. Please run 'make dev' instead of 'make dev-web' to use Tauri features.",
+      "Tauri is not available. Run 'make dev' instead of 'make dev-web' to use Tauri features.",
     );
   }
 

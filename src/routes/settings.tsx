@@ -149,14 +149,14 @@ function Settings() {
               label="Flake Path"
               value={flakePath}
               onChange={markEdited(setFlakePath)}
-              placeholder="~/dev/repos/nixos-configuration"
+              placeholder="/home/example/nixos-config"
             />
 
             <TextField
               label="Hostname"
               value={hostname}
               onChange={markEdited(setHostname)}
-              placeholder="conao-nixos-helios"
+              placeholder="nixos-host"
             />
 
             <TextArea

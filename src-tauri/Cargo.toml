@@ -2,6 +2,9 @@
 name = "rust-nix-dashboard"
 version = "0.1.0"
 edition = "2021"
+description = "Desktop dashboard for searching Nix packages and managing Nix profiles and the Nix store"
+license = "Apache-2.0"
+repository = "https://github.com/conao3/rust-nix-dashboard"
 
 [build-dependencies]
 tauri-build = { version = "2.8.1", features = [] }

@@ -12,25 +12,39 @@ function About() {
         <Heading level={1}>About</Heading>
       </div>
       <div className="text-center">
-        <Text>Rust Nix Dashboard</Text>
+        <Text>nix-dashboard</Text>
       </div>
       <div className="text-center">
-        <Text>A GUI frontend for the Nix package manager</Text>
+        <Text>A desktop frontend for the Nix package manager</Text>
       </div>
       <div className="mt-4">
         <Heading level={2}>Features</Heading>
       </div>
-      <div>
-        <Text>• Package Search - Search nixpkgs repository</Text>
-        <Text>• More features coming soon...</Text>
+      <div className="flex flex-col gap-1">
+        <Text>
+          • Package Search: Search nixpkgs by system, inspect metadata and
+          derivation trees, and copy install snippets
+        </Text>
+        <Text>
+          • Profile Management: List installed profile packages, view history,
+          upgrade, remove, and roll back generations
+        </Text>
+        <Text>
+          • Store Management: Check store filesystem usage, filter GC roots by
+          category, run garbage collection, and optimise the store
+        </Text>
+        <Text>
+          • Settings and Local gRPC API: Manage NixOS rebuild configuration and
+          expose operations over a local gRPC service
+        </Text>
       </div>
       <div className="mt-4">
         <Heading level={2}>Built With</Heading>
       </div>
       <div className="text-sm">
         <Text>
-          Rust, Tauri, React, TypeScript, TanStack Router, React Spectrum, and
-          Tailwind CSS
+          Rust, Tauri, Tonic, React, TypeScript, TanStack Router, TanStack
+          Query, React Spectrum S2, and Tailwind CSS
         </Text>
       </div>
     </div>
