@@ -1,78 +1,66 @@
 use std::process::Command;
 
-pub fn nix_profile_list_sync() -> Result<String, String> {
-    let output = Command::new("nix")
-        .args(["profile", "list", "--json"])
-        .output()
-        .map_err(|e| format!("Failed to execute nix profile list: {}", e))?;
+use super::process::{self, NixError};
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("nix profile list failed: {}", stderr));
-    }
-
-    String::from_utf8(output.stdout).map_err(|e| format!("Failed to parse output: {}", e))
+pub(crate) fn profile_list_command() -> Command {
+    let mut command = Command::new("nix");
+    command.args(["profile", "list", "--json"]);
+    command
 }
 
-pub fn nix_profile_remove_sync(index: u32) -> Result<String, String> {
-    let output = Command::new("nix")
-        .args(["profile", "remove", &index.to_string()])
-        .output()
-        .map_err(|e| format!("Failed to execute nix profile remove: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("nix profile remove failed: {}", stderr));
-    }
-
-    Ok("Package removed successfully".to_string())
+pub(crate) fn profile_remove_command(index: u32) -> Command {
+    let mut command = Command::new("nix");
+    command.args(["profile", "remove", &index.to_string()]);
+    command
 }
 
-pub fn nix_profile_upgrade_sync(index: Option<u32>) -> Result<String, String> {
-    let mut args = vec!["profile", "upgrade"];
-    let index_str;
+pub(crate) fn profile_upgrade_command(index: Option<u32>) -> Command {
+    let mut command = Command::new("nix");
+    command.args(["profile", "upgrade"]);
     if let Some(idx) = index {
-        index_str = idx.to_string();
-        args.push(&index_str);
+        command.arg(idx.to_string());
     }
-
-    let output = Command::new("nix")
-        .args(&args)
-        .output()
-        .map_err(|e| format!("Failed to execute nix profile upgrade: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("nix profile upgrade failed: {}", stderr));
-    }
-
-    Ok("Package upgraded successfully".to_string())
+    command
 }
 
-pub fn nix_profile_history_sync() -> Result<String, String> {
-    let output = Command::new("nix")
-        .args(["profile", "history"])
-        .output()
-        .map_err(|e| format!("Failed to execute nix profile history: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("nix profile history failed: {}", stderr));
-    }
-
-    String::from_utf8(output.stdout).map_err(|e| format!("Failed to parse output: {}", e))
+pub(crate) fn profile_history_command() -> Command {
+    let mut command = Command::new("nix");
+    command.args(["profile", "history"]);
+    command
 }
 
-pub fn nix_profile_rollback_sync() -> Result<String, String> {
-    let output = Command::new("nix")
-        .args(["profile", "rollback"])
-        .output()
-        .map_err(|e| format!("Failed to execute nix profile rollback: {}", e))?;
+pub(crate) fn profile_rollback_command() -> Command {
+    let mut command = Command::new("nix");
+    command.args(["profile", "rollback"]);
+    command
+}
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("nix profile rollback failed: {}", stderr));
-    }
+pub fn nix_profile_list_sync() -> Result<String, NixError> {
+    let operation = "nix profile list";
+    let output = process::run(&mut profile_list_command(), operation)?;
+    Ok(process::stdout_object(output, operation)?)
+}
 
-    Ok("Rolled back to previous generation".to_string())
+pub fn nix_profile_remove_sync(index: u32) -> Result<String, NixError> {
+    let operation = "nix profile remove";
+    let output = process::run(&mut profile_remove_command(index), operation)?;
+    Ok(process::combined_output(output, operation)?)
+}
+
+pub fn nix_profile_upgrade_sync(index: Option<u32>) -> Result<String, NixError> {
+    let operation = "nix profile upgrade";
+    let output = process::run(&mut profile_upgrade_command(index), operation)?;
+    Ok(process::combined_output(output, operation)?)
+}
+
+pub fn nix_profile_history_sync() -> Result<String, NixError> {
+    let operation = "nix profile history";
+    let output = process::run(&mut profile_history_command(), operation)?;
+    Ok(process::stdout_text(output, operation)?)
+}
+
+pub fn nix_profile_rollback_sync() -> Result<String, NixError> {
+    let operation = "nix profile rollback";
+    let output = process::run(&mut profile_rollback_command(), operation)?;
+    Ok(process::combined_output(output, operation)?)
 }

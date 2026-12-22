@@ -5,8 +5,14 @@ use std::{
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum NixError {
-    InvalidArgument(&'static str),
+    InvalidArgument(String),
     Command(String),
+}
+
+impl NixError {
+    pub fn invalid_argument(message: impl Into<String>) -> Self {
+        Self::InvalidArgument(message.into())
+    }
 }
 
 impl From<String> for NixError {
@@ -18,11 +24,12 @@ impl From<String> for NixError {
 impl fmt::Display for NixError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidArgument(message) => formatter.write_str(message),
-            Self::Command(message) => formatter.write_str(message),
+            Self::InvalidArgument(message) | Self::Command(message) => formatter.write_str(message),
         }
     }
 }
+
+impl std::error::Error for NixError {}
 
 pub fn run(command: &mut Command, operation: &str) -> Result<Output, String> {
     command

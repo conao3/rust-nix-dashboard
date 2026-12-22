@@ -4,11 +4,22 @@ use super::proto::nix_dashboard_server::{NixDashboard, NixDashboardServer};
 use super::proto::*;
 use crate::nix::{config, process::NixError, profile, search, store};
 
-fn search_status(error: NixError) -> Status {
+pub(crate) fn nix_status(error: NixError) -> Status {
     match error {
         NixError::InvalidArgument(message) => Status::invalid_argument(message),
         NixError::Command(message) => Status::internal(message),
     }
+}
+
+async fn run_blocking<F, T>(task: F) -> Result<T, Status>
+where
+    F: FnOnce() -> Result<T, NixError> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|error| Status::internal(format!("Task join error: {error}")))?
+        .map_err(nix_status)
 }
 
 #[derive(Debug, Default)]
@@ -21,15 +32,9 @@ impl NixDashboard for NixDashboardService {
         request: Request<SearchRequest>,
     ) -> Result<Response<SearchResponse>, Status> {
         let req = request.into_inner();
-        let result =
-            tokio::task::spawn_blocking(move || search::nix_search_sync(&req.query, &req.system))
-                .await
-                .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-                .map_err(search_status)?;
-
-        Ok(Response::new(SearchResponse {
-            json_result: result,
-        }))
+        let json_result =
+            run_blocking(move || search::nix_search_sync(&req.query, &req.system)).await?;
+        Ok(Response::new(SearchResponse { json_result }))
     }
 
     async fn get_package_detail(
@@ -37,15 +42,9 @@ impl NixDashboard for NixDashboardService {
         request: Request<PackageDetailRequest>,
     ) -> Result<Response<PackageDetailResponse>, Status> {
         let req = request.into_inner();
-        let result =
-            tokio::task::spawn_blocking(move || search::nix_package_detail_sync(&req.package_key))
-                .await
-                .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-                .map_err(search_status)?;
-
-        Ok(Response::new(PackageDetailResponse {
-            json_result: result,
-        }))
+        let json_result =
+            run_blocking(move || search::nix_package_detail_sync(&req.package_key)).await?;
+        Ok(Response::new(PackageDetailResponse { json_result }))
     }
 
     async fn get_package_dependencies(
@@ -53,30 +52,17 @@ impl NixDashboard for NixDashboardService {
         request: Request<PackageDependenciesRequest>,
     ) -> Result<Response<PackageDependenciesResponse>, Status> {
         let req = request.into_inner();
-        let result = tokio::task::spawn_blocking(move || {
-            search::nix_package_dependencies_sync(&req.package_key)
-        })
-        .await
-        .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-        .map_err(search_status)?;
-
-        Ok(Response::new(PackageDependenciesResponse {
-            json_result: result,
-        }))
+        let json_result =
+            run_blocking(move || search::nix_package_dependencies_sync(&req.package_key)).await?;
+        Ok(Response::new(PackageDependenciesResponse { json_result }))
     }
 
     async fn profile_list(
         &self,
         _request: Request<ProfileListRequest>,
     ) -> Result<Response<ProfileListResponse>, Status> {
-        let result = tokio::task::spawn_blocking(profile::nix_profile_list_sync)
-            .await
-            .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-            .map_err(Status::internal)?;
-
-        Ok(Response::new(ProfileListResponse {
-            json_result: result,
-        }))
+        let json_result = run_blocking(profile::nix_profile_list_sync).await?;
+        Ok(Response::new(ProfileListResponse { json_result }))
     }
 
     async fn profile_remove(
@@ -84,13 +70,8 @@ impl NixDashboard for NixDashboardService {
         request: Request<ProfileRemoveRequest>,
     ) -> Result<Response<ProfileRemoveResponse>, Status> {
         let req = request.into_inner();
-        let result =
-            tokio::task::spawn_blocking(move || profile::nix_profile_remove_sync(req.index))
-                .await
-                .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-                .map_err(Status::internal)?;
-
-        Ok(Response::new(ProfileRemoveResponse { message: result }))
+        let message = run_blocking(move || profile::nix_profile_remove_sync(req.index)).await?;
+        Ok(Response::new(ProfileRemoveResponse { message }))
     }
 
     async fn profile_upgrade(
@@ -98,24 +79,15 @@ impl NixDashboard for NixDashboardService {
         request: Request<ProfileUpgradeRequest>,
     ) -> Result<Response<ProfileUpgradeResponse>, Status> {
         let req = request.into_inner();
-        let result =
-            tokio::task::spawn_blocking(move || profile::nix_profile_upgrade_sync(req.index))
-                .await
-                .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-                .map_err(Status::internal)?;
-
-        Ok(Response::new(ProfileUpgradeResponse { message: result }))
+        let message = run_blocking(move || profile::nix_profile_upgrade_sync(req.index)).await?;
+        Ok(Response::new(ProfileUpgradeResponse { message }))
     }
 
     async fn profile_history(
         &self,
         _request: Request<ProfileHistoryRequest>,
     ) -> Result<Response<ProfileHistoryResponse>, Status> {
-        let result = tokio::task::spawn_blocking(profile::nix_profile_history_sync)
-            .await
-            .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-            .map_err(Status::internal)?;
-
+        let result = run_blocking(profile::nix_profile_history_sync).await?;
         Ok(Response::new(ProfileHistoryResponse { result }))
     }
 
@@ -123,12 +95,8 @@ impl NixDashboard for NixDashboardService {
         &self,
         _request: Request<ProfileRollbackRequest>,
     ) -> Result<Response<ProfileRollbackResponse>, Status> {
-        let result = tokio::task::spawn_blocking(profile::nix_profile_rollback_sync)
-            .await
-            .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-            .map_err(Status::internal)?;
-
-        Ok(Response::new(ProfileRollbackResponse { message: result }))
+        let message = run_blocking(profile::nix_profile_rollback_sync).await?;
+        Ok(Response::new(ProfileRollbackResponse { message }))
     }
 
     async fn store_gc(
@@ -136,11 +104,7 @@ impl NixDashboard for NixDashboardService {
         request: Request<StoreGcRequest>,
     ) -> Result<Response<StoreGcResponse>, Status> {
         let req = request.into_inner();
-        let result = tokio::task::spawn_blocking(move || store::nix_store_gc_sync(req.dry_run))
-            .await
-            .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-            .map_err(Status::internal)?;
-
+        let result = run_blocking(move || store::nix_store_gc_sync(req.dry_run)).await?;
         Ok(Response::new(StoreGcResponse { result }))
     }
 
@@ -148,11 +112,7 @@ impl NixDashboard for NixDashboardService {
         &self,
         _request: Request<StoreOptimiseRequest>,
     ) -> Result<Response<StoreOptimiseResponse>, Status> {
-        let result = tokio::task::spawn_blocking(store::nix_store_optimise_sync)
-            .await
-            .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-            .map_err(Status::internal)?;
-
+        let result = run_blocking(store::nix_store_optimise_sync).await?;
         Ok(Response::new(StoreOptimiseResponse { result }))
     }
 
@@ -160,11 +120,7 @@ impl NixDashboard for NixDashboardService {
         &self,
         _request: Request<StoreInfoRequest>,
     ) -> Result<Response<StoreInfoResponse>, Status> {
-        let result = tokio::task::spawn_blocking(store::nix_store_info_sync)
-            .await
-            .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-            .map_err(Status::internal)?;
-
+        let result = run_blocking(store::nix_store_info_sync).await?;
         Ok(Response::new(StoreInfoResponse { result }))
     }
 
@@ -172,42 +128,24 @@ impl NixDashboard for NixDashboardService {
         &self,
         _request: Request<StoreStatsRequest>,
     ) -> Result<Response<StoreStatsResponse>, Status> {
-        let result = tokio::task::spawn_blocking(store::nix_store_stats_sync)
-            .await
-            .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-            .map_err(Status::internal)?;
-
-        Ok(Response::new(StoreStatsResponse {
-            json_result: result,
-        }))
+        let json_result = run_blocking(store::nix_store_stats_sync).await?;
+        Ok(Response::new(StoreStatsResponse { json_result }))
     }
 
     async fn store_gc_roots(
         &self,
         _request: Request<StoreGcRootsRequest>,
     ) -> Result<Response<StoreGcRootsResponse>, Status> {
-        let result = tokio::task::spawn_blocking(store::nix_store_gc_roots_sync)
-            .await
-            .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-            .map_err(Status::internal)?;
-
-        Ok(Response::new(StoreGcRootsResponse {
-            json_result: result,
-        }))
+        let json_result = run_blocking(store::nix_store_gc_roots_sync).await?;
+        Ok(Response::new(StoreGcRootsResponse { json_result }))
     }
 
     async fn load_config(
         &self,
         _request: Request<LoadConfigRequest>,
     ) -> Result<Response<LoadConfigResponse>, Status> {
-        let result = tokio::task::spawn_blocking(config::load_config_sync)
-            .await
-            .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-            .map_err(Status::internal)?;
-
-        Ok(Response::new(LoadConfigResponse {
-            json_result: result,
-        }))
+        let json_result = run_blocking(config::load_config_sync).await?;
+        Ok(Response::new(LoadConfigResponse { json_result }))
     }
 
     async fn save_config(
@@ -215,13 +153,8 @@ impl NixDashboard for NixDashboardService {
         request: Request<SaveConfigRequest>,
     ) -> Result<Response<SaveConfigResponse>, Status> {
         let req = request.into_inner();
-        let result =
-            tokio::task::spawn_blocking(move || config::save_config_sync(&req.config_json))
-                .await
-                .map_err(|e| Status::internal(format!("Task join error: {}", e)))?
-                .map_err(Status::internal)?;
-
-        Ok(Response::new(SaveConfigResponse { message: result }))
+        let message = run_blocking(move || config::save_config_sync(&req.config_json)).await?;
+        Ok(Response::new(SaveConfigResponse { message }))
     }
 }
 

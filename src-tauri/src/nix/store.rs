@@ -1,30 +1,34 @@
 use nix::sys::statvfs::statvfs;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::{fs, path::Path, process::Command};
+use std::path::{Component, Path};
+use std::{fs, process::Command};
 
-use super::process;
+use super::process::{self, NixError};
 
-pub fn nix_store_gc_sync(dry_run: bool) -> Result<String, String> {
+pub fn nix_store_gc_sync(dry_run: bool) -> Result<String, NixError> {
     let operation = "nix store gc";
     let mut command = Command::new("nix");
     command.args(["store", "gc"]);
     if dry_run {
         command.arg("--dry-run");
     }
-    process::combined_output(process::run(&mut command, operation)?, operation)
+    Ok(process::combined_output(
+        process::run(&mut command, operation)?,
+        operation,
+    )?)
 }
 
-pub fn nix_store_optimise_sync() -> Result<String, String> {
+pub fn nix_store_optimise_sync() -> Result<String, NixError> {
     let operation = "nix store optimise";
     let output = process::run(Command::new("nix").args(["store", "optimise"]), operation)?;
-    process::combined_output(output, operation)
+    Ok(process::combined_output(output, operation)?)
 }
 
-pub fn nix_store_info_sync() -> Result<String, String> {
+pub fn nix_store_info_sync() -> Result<String, NixError> {
     let operation = "du";
     let output = process::run(Command::new("du").args(["-sh", "/nix/store"]), operation)?;
-    process::stdout_text(output, operation)
+    Ok(process::stdout_text(output, operation)?)
 }
 
 fn filesystem_used_bytes(blocks: u64, free_blocks: u64, fragment_size: u64) -> Result<u64, String> {
@@ -34,9 +38,10 @@ fn filesystem_used_bytes(blocks: u64, free_blocks: u64, fragment_size: u64) -> R
         .ok_or_else(|| "The store filesystem reported invalid block counts.".to_owned())
 }
 
-pub fn nix_store_stats_sync() -> Result<String, String> {
+pub fn nix_store_stats_sync() -> Result<String, NixError> {
     let store_path = Path::new("/nix/store");
-    let stat = statvfs(store_path).map_err(|e| format!("Failed to get filesystem stats: {e}"))?;
+    let stat = statvfs(store_path)
+        .map_err(|e| NixError::Command(format!("Failed to get filesystem stats: {e}")))?;
     let used_bytes = filesystem_used_bytes(
         stat.blocks(),
         stat.blocks_free(),
@@ -45,7 +50,7 @@ pub fn nix_store_stats_sync() -> Result<String, String> {
 
     let entries = fs::read_dir(store_path)
         .and_then(|mut entries| entries.try_fold(0usize, |count, entry| entry.map(|_| count + 1)))
-        .map_err(|e| format!("Failed to read /nix/store: {e}"))?;
+        .map_err(|e| NixError::Command(format!("Failed to read /nix/store: {e}")))?;
 
     Ok(serde_json::json!({
         "usedBytes": used_bytes,
@@ -56,7 +61,7 @@ pub fn nix_store_stats_sync() -> Result<String, String> {
 
 const STORE_HASH: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
 
-fn valid_store_path(path: &str) -> bool {
+pub(crate) fn valid_store_path(path: &str) -> bool {
     let Some((hash, name)) = path
         .strip_prefix("/nix/store/")
         .and_then(|entry| entry.split_once('-'))
@@ -73,7 +78,51 @@ fn valid_store_path(path: &str) -> bool {
         })
 }
 
-fn root_category(root: &str) -> &'static str {
+fn home_relative_path(root_path: &Path) -> Option<&Path> {
+    if let Ok(rel) = root_path.strip_prefix("/root") {
+        return Some(rel);
+    }
+    for prefix in ["/home", "/Users"] {
+        if let Ok(after) = root_path.strip_prefix(prefix) {
+            let mut components = after.components();
+            if matches!(components.next(), Some(Component::Normal(_))) {
+                return Some(components.as_path());
+            }
+        }
+    }
+    None
+}
+
+fn classify_home_path(rel: &Path) -> &'static str {
+    let parts: Vec<&str> = rel
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(value) => value.to_str(),
+            _ => None,
+        })
+        .collect();
+    let dir_parts = &parts[..parts.len().saturating_sub(1)];
+
+    if parts
+        .iter()
+        .any(|part| *part == "home-manager" || part.starts_with("home-manager-"))
+    {
+        "Home Manager"
+    } else if rel
+        .strip_prefix(".local/state/nix/profiles")
+        .is_ok_and(|rest| rest.components().next().is_some())
+    {
+        "User profiles"
+    } else if dir_parts.contains(&".cache") {
+        "Cache directories"
+    } else if dir_parts.contains(&"dev") {
+        "Development directories"
+    } else {
+        "Home directory"
+    }
+}
+
+pub(crate) fn root_category(root: &str) -> &'static str {
     let root_path = Path::new(root);
     if root_path.starts_with("/nix/var/nix/profiles") {
         "System profiles"
@@ -83,52 +132,45 @@ fn root_category(root: &str) -> &'static str {
         "Running processes"
     } else if root.starts_with("{temp:") {
         "Temporary roots"
-    } else if root_path.starts_with("/run") {
+    } else if root_path.starts_with("/run")
+        || root_path.starts_with("/var/run")
+        || root_path.starts_with("/private/var/run")
+    {
         "Runtime state"
-    } else if root_path.starts_with("/home") || root_path.starts_with("/Users") {
-        if root.contains("/home-manager/") || root.contains("/home-manager-") {
-            "Home Manager"
-        } else if root.contains("/.local/state/nix/profiles/") {
-            "User profiles"
-        } else if root.contains("/.cache/") {
-            "Cache directories"
-        } else if root.contains("/dev/") {
-            "Development directories"
-        } else {
-            "Home directory"
-        }
+    } else if let Some(rel) = home_relative_path(root_path) {
+        classify_home_path(rel)
     } else {
         "Other"
     }
 }
 
 #[derive(Debug, Default, Serialize)]
-struct RootsCategory<'a> {
-    count: usize,
-    items: Vec<&'a str>,
+pub(crate) struct RootsCategory<'a> {
+    pub(crate) count: usize,
+    pub(crate) items: Vec<&'a str>,
 }
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RootsSummary<'a> {
-    total: usize,
-    categories: BTreeMap<&'static str, RootsCategory<'a>>,
+pub(crate) struct RootsSummary<'a> {
+    pub(crate) total: usize,
+    pub(crate) categories: BTreeMap<&'static str, RootsCategory<'a>>,
     #[serde(skip_serializing_if = "is_zero")]
-    ignored_lines: usize,
+    pub(crate) ignored_lines: usize,
 }
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 
-fn parse_gc_roots(stdout: &str) -> RootsSummary<'_> {
+pub(crate) fn parse_gc_roots(stdout: &str) -> RootsSummary<'_> {
     let mut summary = RootsSummary::default();
     for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
         // A user-controlled root filename can contain the arrow delimiter.
         let entry = line.rsplit_once(" -> ");
-        let Some((root, _)) =
-            entry.filter(|(root, path)| !root.trim().is_empty() && valid_store_path(path))
-        else {
+        let Some((root, _)) = entry.filter(|(root, path)| {
+            !root.trim().is_empty() && !root.chars().any(char::is_control) && valid_store_path(path)
+        }) else {
             summary.ignored_lines += 1;
             continue;
         };
@@ -140,7 +182,7 @@ fn parse_gc_roots(stdout: &str) -> RootsSummary<'_> {
     summary
 }
 
-pub fn nix_store_gc_roots_sync() -> Result<String, String> {
+pub fn nix_store_gc_roots_sync() -> Result<String, NixError> {
     let operation = "nix-store --gc --print-roots";
     let output = process::run(
         Command::new("nix-store").args(["--gc", "--print-roots"]),
@@ -148,7 +190,7 @@ pub fn nix_store_gc_roots_sync() -> Result<String, String> {
     )?;
     let stdout = process::stdout_text(output, operation)?;
     serde_json::to_string(&parse_gc_roots(&stdout))
-        .map_err(|error| format!("Could not encode GC roots: {error}"))
+        .map_err(|error| NixError::Command(format!("Could not encode GC roots: {error}")))
 }
 
 #[cfg(test)]

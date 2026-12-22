@@ -19,12 +19,12 @@ fn valid_system(system: &str) -> bool {
 fn search_command(query: &str, system: &str) -> Result<Command, NixError> {
     let query = query.trim();
     if query.is_empty() || query.len() > 1024 || query.chars().any(char::is_control) {
-        return Err(NixError::InvalidArgument(
+        return Err(NixError::invalid_argument(
             "Enter a search pattern between 1 and 1024 bytes without control characters.",
         ));
     }
     if !valid_system(system) {
-        return Err(NixError::InvalidArgument(
+        return Err(NixError::invalid_argument(
             "Use a system name such as x86_64-linux or aarch64-darwin.",
         ));
     }
@@ -64,18 +64,18 @@ fn valid_attr_segment(segment: &str) -> bool {
 }
 
 fn package_ref(package_key: &str) -> Result<String, NixError> {
-    let invalid = NixError::InvalidArgument("Expected a dotted nixpkgs package attribute.");
+    let invalid = || NixError::invalid_argument("Expected a dotted nixpkgs package attribute.");
     if package_key.len() > 1024 {
-        return Err(invalid);
+        return Err(invalid());
     }
     if package_key.starts_with("legacyPackages.") || package_key.starts_with("packages.") {
         let mut parts = package_key.splitn(3, '.');
         if !parts.nth(1).is_some_and(valid_system) || parts.next().is_none() {
-            return Err(invalid);
+            return Err(invalid());
         }
     }
     if !package_key.split('.').all(valid_attr_segment) {
-        return Err(invalid);
+        return Err(invalid());
     }
     // Preserve the explicit output and system from search results, rather than
     // falling back to the native machine's nixpkgs.

@@ -16,7 +16,6 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::greet,
             commands::nix_search,
             commands::nix_package_detail,
             commands::nix_package_dependencies,
