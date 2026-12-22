@@ -102,10 +102,10 @@ pub fn nix_package_dependencies_sync(package_key: &str) -> Result<String, NixErr
     Ok(process::stdout_object(output, operation)?)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use super::super::process::tests::output;
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn package_refs_preserve_system_and_nested_attributes() {
@@ -116,6 +116,8 @@ mod tests {
             "legacyPackages.aarch64-darwin.haskellPackages.mello",
             "packages.aarch64-linux.hello",
             "legacyPackages.x86_64-linux.test_1-old'",
+            "0ad",
+            "python3Packages.2to3",
         ] {
             assert_eq!(package_ref(key), Ok(format!("nixpkgs#{key}")));
         }
@@ -126,13 +128,19 @@ mod tests {
             "hello^bin",
             "hello/meta",
             "legacyPackages.x86_64-linux",
+            "packages.x86_64-linux",
             "packages.unknown.hello",
+            "legacyPackages.-linux.hello",
         ] {
-            assert!(matches!(
-                package_ref(key),
-                Err(NixError::InvalidArgument(_))
-            ));
+            assert!(
+                matches!(package_ref(key), Err(NixError::InvalidArgument(_))),
+                "expected InvalidArgument for {key:?}"
+            );
         }
+        assert!(matches!(
+            package_ref(&"a".repeat(1025)),
+            Err(NixError::InvalidArgument(_))
+        ));
     }
 
     #[test]
@@ -165,8 +173,11 @@ mod tests {
         assert!(search_command(&"x".repeat(1025), "x86_64-linux").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_the_no_results_diagnostic_becomes_an_empty_result() {
+        use super::super::process::tests::output;
+
         let message = format!("warning: fixture\n{NO_RESULTS}\n");
         assert_eq!(
             search_result(output(1, b"", message.as_bytes())),
@@ -175,5 +186,18 @@ mod tests {
         assert_eq!(search_result(output(0, b"{}", b"")), Ok("{}".to_owned()));
         assert!(search_result(output(1, b"", b"error: invalid regular expression")).is_err());
         assert!(search_result(output(2, b"", message.as_bytes())).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn package_ref_never_accepts_disallowed_characters(candidate in ".{0,120}") {
+            if let Ok(reference) = package_ref(&candidate) {
+                prop_assert!(reference.starts_with("nixpkgs#"));
+                let key = &reference["nixpkgs#".len()..];
+                prop_assert!(!key.is_empty());
+                prop_assert!(key.len() <= 1024);
+                prop_assert!(key.split('.').all(valid_attr_segment));
+            }
+        }
     }
 }

@@ -79,12 +79,14 @@ pub fn combined_output(output: Output, operation: &str) -> Result<String, String
     Ok(format!("{stdout}{separator}{stderr}"))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use std::os::unix::process::ExitStatusExt;
 
+    #[cfg(unix)]
     pub fn output(code: i32, stdout: &[u8], stderr: &[u8]) -> Output {
+        use std::os::unix::process::ExitStatusExt;
+
         Output {
             status: std::process::ExitStatus::from_raw(code << 8),
             stdout: stdout.to_vec(),
@@ -92,6 +94,16 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn nix_error_displays_message_and_converts_command_strings() {
+        let invalid = NixError::invalid_argument("bad input");
+        assert_eq!(invalid.to_string(), "bad input");
+        let command_err = NixError::from("command failed".to_owned());
+        assert_eq!(command_err, NixError::Command("command failed".to_owned()));
+        assert_eq!(command_err.to_string(), "command failed");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn json_reply_requires_successful_utf8_object() {
         let operation = "test read";
@@ -110,6 +122,7 @@ pub(super) mod tests {
             .contains("2"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn human_readable_output_preserves_both_streams() {
         assert_eq!(

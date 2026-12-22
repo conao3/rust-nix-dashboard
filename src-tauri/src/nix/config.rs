@@ -232,3 +232,176 @@ pub fn save_config_sync(config_json: &str) -> Result<String, NixError> {
     let dir = config_dir()?;
     save_config_to(&dir, config_json)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestDir {
+        path: PathBuf,
+    }
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            static DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+            let id = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "nix-dashboard-config-test-{}-{label}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn resolves_xdg_config_home_only_when_absolute() {
+        assert_eq!(
+            resolve_config_dir(Some(OsStr::new("/tmp/xdg")), Some(OsStr::new("/home/user"))),
+            Ok(PathBuf::from("/tmp/xdg/nix-dashboard"))
+        );
+        assert_eq!(
+            resolve_config_dir(
+                Some(OsStr::new("relative/xdg")),
+                Some(OsStr::new("/home/user"))
+            ),
+            Ok(PathBuf::from("/home/user/.config/nix-dashboard"))
+        );
+        assert_eq!(
+            resolve_config_dir(Some(OsStr::new("")), Some(OsStr::new("/home/user"))),
+            Ok(PathBuf::from("/home/user/.config/nix-dashboard"))
+        );
+        assert!(resolve_config_dir(None, None).is_err());
+    }
+
+    #[test]
+    fn load_does_not_create_missing_directory_and_roundtrips_saved_config() {
+        let root = TestDir::new("roundtrip");
+        let cfg_dir = root.path.join("nested").join("nix-dashboard");
+
+        assert_eq!(load_config_from(&cfg_dir), Ok("{}".to_owned()));
+        assert!(
+            !cfg_dir.exists(),
+            "read-only load must not create directories"
+        );
+
+        let payload = serde_json::json!({
+            "systemArchitecture": "x86_64-linux",
+            "nixosRebuild": {
+                "flakePath": "~/dev/repos/nixos-config",
+                "hostname": "nixos-host",
+                "preCommands": ["nix flake update", "git status"],
+                "rebuildOptions": ["--option", "extra-substituters https://cache.example.org"],
+                "useSudo": true,
+                "useNom": false
+            }
+        })
+        .to_string();
+
+        assert_eq!(
+            save_config_to(&cfg_dir, &payload),
+            Ok("Config saved successfully".to_owned())
+        );
+        assert!(cfg_dir.join(CONFIG_FILE_NAME).is_file());
+
+        let loaded_json = load_config_from(&cfg_dir).unwrap();
+        let loaded: NixDashboardConfig = serde_json::from_str(&loaded_json).unwrap();
+        let expected: NixDashboardConfig = serde_json::from_str(&payload).unwrap();
+        assert_eq!(loaded, expected);
+    }
+
+    #[test]
+    fn rejects_invalid_json_unknown_fields_control_chars_and_corrupted_toml() {
+        let root = TestDir::new("validation");
+        let cfg_dir = root.path.join("nix-dashboard");
+
+        for bad_json in [
+            "{not-valid-json",
+            r#"{"unknownKey": true}"#,
+            r#"{"nixosRebuild": {"flakePath": "/etc", "extra": 1}}"#,
+            "{\"systemArchitecture\": \"x86_64\\u0000linux\"}",
+            "{\"nixosRebuild\": {\"flakePath\": \"/etc\\n/evil\", \"hostname\": \"host\"}}",
+            "{\"nixosRebuild\": {\"flakePath\": \"/etc\", \"hostname\": \"host\", \"preCommands\": [\"cmd1\\ncmd2\"]}}",
+        ] {
+            assert!(
+                matches!(
+                    save_config_to(&cfg_dir, bad_json),
+                    Err(NixError::InvalidArgument(_))
+                ),
+                "expected InvalidArgument for {bad_json}"
+            );
+        }
+
+        let oversized = format!(
+            r#"{{"systemArchitecture":"{}"}}"#,
+            "x".repeat(MAX_CONFIG_BYTES)
+        );
+        assert!(matches!(
+            save_config_to(&cfg_dir, &oversized),
+            Err(NixError::InvalidArgument(_))
+        ));
+        assert!(
+            !cfg_dir.exists(),
+            "rejected save must not create config directory"
+        );
+
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::write(cfg_dir.join(CONFIG_FILE_NAME), "not = [valid toml").unwrap();
+        assert!(matches!(
+            load_config_from(&cfg_dir),
+            Err(NixError::Command(_))
+        ));
+
+        // Partial hand-edited TOML missing optional vector fields loads with defaults.
+        fs::write(
+            cfg_dir.join(CONFIG_FILE_NAME),
+            "[nixosRebuild]\nflakePath = \"/etc/nixos\"\nhostname = \"box\"\n",
+        )
+        .unwrap();
+        let partial: NixDashboardConfig =
+            serde_json::from_str(&load_config_from(&cfg_dir).unwrap()).unwrap();
+        let rebuild = partial.nixos_rebuild.unwrap();
+        assert_eq!(rebuild.flake_path, "/etc/nixos");
+        assert_eq!(rebuild.hostname, "box");
+        assert!(rebuild.pre_commands.is_empty());
+        assert!(!rebuild.use_sudo);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn enforces_restrictive_permissions_and_replaces_symlinks_atomically() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let root = TestDir::new("unix-perms");
+        let cfg_dir = root.path.join("nix-dashboard");
+
+        save_config_to(&cfg_dir, r#"{"systemArchitecture":"aarch64-linux"}"#).unwrap();
+
+        let dir_mode = fs::metadata(&cfg_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+
+        let config_path = cfg_dir.join(CONFIG_FILE_NAME);
+        let file_mode = fs::metadata(&config_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(file_mode, 0o600);
+
+        // Replace config.toml with a symlink to a sentinel file and verify atomic replacement.
+        let sentinel = root.path.join("sentinel.txt");
+        fs::write(&sentinel, "DO_NOT_OVERWRITE").unwrap();
+        fs::remove_file(&config_path).unwrap();
+        symlink(&sentinel, &config_path).unwrap();
+
+        save_config_to(&cfg_dir, r#"{"systemArchitecture":"x86_64-linux"}"#).unwrap();
+
+        assert_eq!(fs::read_to_string(&sentinel).unwrap(), "DO_NOT_OVERWRITE");
+        let sym_meta = fs::symlink_metadata(&config_path).unwrap();
+        assert!(!sym_meta.file_type().is_symlink());
+        assert_eq!(sym_meta.permissions().mode() & 0o777, 0o600);
+    }
+}

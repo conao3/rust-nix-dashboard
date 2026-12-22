@@ -172,3 +172,79 @@ pub async fn start_grpc_server() -> Result<(), Box<dyn std::error::Error + Send 
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tonic::Code;
+
+    #[test]
+    fn maps_nix_errors_to_expected_grpc_codes() {
+        let invalid = nix_status(NixError::invalid_argument("bad field"));
+        assert_eq!(invalid.code(), Code::InvalidArgument);
+        assert_eq!(invalid.message(), "bad field");
+
+        let internal = nix_status(NixError::Command("process crashed".to_owned()));
+        assert_eq!(internal.code(), Code::Internal);
+        assert_eq!(internal.message(), "process crashed");
+    }
+
+    #[test]
+    fn rpcs_return_invalid_argument_for_malformed_requests() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let service = NixDashboardService::default();
+
+            for bad_config in [
+                "{malformed-json",
+                r#"{"unknownKey": 1}"#,
+                "{\"systemArchitecture\": \"x86_64\\u0000\"}",
+            ] {
+                let err = service
+                    .save_config(Request::new(SaveConfigRequest {
+                        config_json: bad_config.to_owned(),
+                    }))
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.code(), Code::InvalidArgument, "{bad_config}");
+            }
+
+            let err = service
+                .search(Request::new(SearchRequest {
+                    query: "   ".to_owned(),
+                    system: "x86_64-linux".to_owned(),
+                }))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidArgument);
+
+            let err = service
+                .search(Request::new(SearchRequest {
+                    query: "hello".to_owned(),
+                    system: "invalid system".to_owned(),
+                }))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidArgument);
+
+            let err = service
+                .get_package_detail(Request::new(PackageDetailRequest {
+                    package_key: "packages.x86_64-linux".to_owned(),
+                }))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidArgument);
+
+            let err = service
+                .get_package_dependencies(Request::new(PackageDependenciesRequest {
+                    package_key: "packages.unknown.hello".to_owned(),
+                }))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidArgument);
+        });
+    }
+}

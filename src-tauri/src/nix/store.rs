@@ -196,6 +196,7 @@ pub fn nix_store_gc_roots_sync() -> Result<String, NixError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     const HASH: &str = "0123456789abcdfghijklmnpqrsvwxyz";
 
@@ -225,11 +226,14 @@ mod tests {
              {{temp:12}} -> {path}\n\
              /nix/var/nix/profiles-old/test -> {path}\n\
              /Users/sample/.local/state/nix/profiles/home-manager-1-link -> {path}\n\
-             /home/sample/not-a-store-target -> /tmp/hello\n"
+             /home/sample/not-a-store-target -> /tmp/hello\n\
+                -> {path}\n\
+             /home/sample/bad\rroot -> {path}\n\
+             /home/sample/bad\0root -> {path}\n"
         );
         let summary = parse_gc_roots(&output);
         assert_eq!(summary.total, 4);
-        assert_eq!(summary.ignored_lines, 2);
+        assert_eq!(summary.ignored_lines, 5);
         assert_eq!(summary.categories["Other"].count, 1);
         assert_eq!(summary.categories["Temporary roots"].count, 1);
         assert_eq!(summary.categories["Home Manager"].count, 1);
@@ -238,7 +242,7 @@ mod tests {
             [format!("/home/sample/dev/build -> output -> {path}")]
         );
         let serialized = serde_json::to_value(summary).unwrap();
-        assert_eq!(serialized["ignoredLines"], 2);
+        assert_eq!(serialized["ignoredLines"], 5);
         assert_eq!(serialized["categories"]["Other"]["count"], 1);
         assert_eq!(
             serde_json::to_value(parse_gc_roots("")).unwrap(),
@@ -247,9 +251,99 @@ mod tests {
     }
 
     #[test]
+    fn classifies_home_prefixes_without_username_false_positives() {
+        assert_eq!(root_category("/Users/dev/.config/app"), "Home directory");
+        assert_eq!(root_category("/home/dev/.config/app"), "Home directory");
+        assert_eq!(root_category("/home/dev/device/link"), "Home directory");
+        assert_eq!(
+            root_category("/Users/dev/dev/repo/.direnv/flake-profile"),
+            "Development directories"
+        );
+        assert_eq!(
+            root_category("/root/.local/state/nix/profiles/profile"),
+            "User profiles"
+        );
+        assert_eq!(
+            root_category("/root/.local/state/home-manager/gcroots/current-home"),
+            "Home Manager"
+        );
+        assert_eq!(
+            root_category("/root/.cache/nix/eval-cache"),
+            "Cache directories"
+        );
+        assert_eq!(
+            root_category("/root/dev/project/result"),
+            "Development directories"
+        );
+        assert_eq!(root_category("/root/.config/app"), "Home directory");
+        assert_eq!(
+            root_category("/private/var/run/current-system"),
+            "Runtime state"
+        );
+        assert_eq!(root_category("/var/run/service"), "Runtime state");
+        assert_eq!(root_category("/home"), "Other");
+    }
+
+    #[test]
     fn used_bytes_validates_filesystem_counters() {
         assert_eq!(filesystem_used_bytes(24, 8, 4096), Ok(65536));
         assert!(filesystem_used_bytes(8, 24, 4096).is_err());
         assert!(filesystem_used_bytes(u64::MAX, 0, 4096).is_err());
+    }
+
+    fn valid_store_path_strategy() -> impl Strategy<Value = String> {
+        let hash = "[0123456789abcdfghijklmnpqrsvwxyz]{32}";
+        let name = "[a-zA-Z0-9][a-zA-Z0-9+_.-]{0,40}";
+        (hash, name).prop_map(|(h, n)| format!("/nix/store/{h}-{n}"))
+    }
+
+    fn valid_root_with_optional_arrows_strategy() -> impl Strategy<Value = String> {
+        prop::collection::vec("[a-zA-Z0-9_./:-]{1,16}", 1..5)
+            .prop_map(|parts| format!("/home/example/{}", parts.join(" -> ")))
+    }
+
+    proptest! {
+        #[test]
+        fn gc_roots_counts_always_partition_non_empty_lines(raw in "(?s).{0,400}") {
+            let non_empty_lines = raw.lines().filter(|line| !line.trim().is_empty()).count();
+            let summary = parse_gc_roots(&raw);
+
+            prop_assert_eq!(summary.total + summary.ignored_lines, non_empty_lines);
+
+            let sum_counts: usize = summary.categories.values().map(|cat| cat.count).sum();
+            let sum_items: usize = summary.categories.values().map(|cat| cat.items.len()).sum();
+            prop_assert_eq!(sum_counts, summary.total);
+            prop_assert_eq!(sum_items, summary.total);
+        }
+
+        #[test]
+        fn gc_roots_roundtrips_valid_entries_with_embedded_arrows(
+            entries in prop::collection::vec(
+                (valid_root_with_optional_arrows_strategy(), valid_store_path_strategy()),
+                1..12
+            )
+        ) {
+            let lines: Vec<String> = entries
+                .iter()
+                .map(|(root, target)| format!("{root} -> {target}"))
+                .collect();
+            let joined = lines.join("\n");
+
+            let summary = parse_gc_roots(&joined);
+            prop_assert_eq!(summary.ignored_lines, 0);
+            prop_assert_eq!(summary.total, entries.len());
+
+            for ((root, target), expected_line) in entries.iter().zip(lines.iter()) {
+                let category_name = root_category(root);
+                let category = summary
+                    .categories
+                    .get(category_name)
+                    .expect("expected category to exist");
+                prop_assert!(category.items.contains(&expected_line.as_str()));
+                let parsed = expected_line.rsplit_once(" -> ").unwrap();
+                prop_assert_eq!(parsed.0, root.as_str());
+                prop_assert_eq!(parsed.1, target.as_str());
+            }
+        }
     }
 }
