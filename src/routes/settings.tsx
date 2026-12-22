@@ -3,14 +3,23 @@ import { useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
 import {
+  formatInvokeError,
+  formatLineList,
+  parseLineList,
+} from "../lib/inspection";
+import {
   Button,
   Heading,
   Text,
+  TextArea,
   TextField,
   Checkbox,
   ProgressCircle,
 } from "@react-spectrum/s2";
-import type { NixDashboardConfig } from "../types/config";
+import {
+  dashboardConfigSchema,
+  type NixDashboardConfig,
+} from "../types/config";
 
 export const Route = createFileRoute("/settings")({
   component: Settings,
@@ -24,27 +33,44 @@ function Settings() {
   const [rebuildOptions, setRebuildOptions] = useState("");
   const [useSudo, setUseSudo] = useState(true);
   const [useNom, setUseNom] = useState(true);
+  const [isDirty, setIsDirty] = useState(false);
 
-  const { data: configData, isFetching } = useQuery({
+  const {
+    data: configData,
+    error: loadError,
+    isPending: isLoadingConfig,
+    isFetching,
+    refetch,
+  } = useQuery({
     queryKey: ["config"],
     queryFn: async () => {
       const resultJson = await invoke<string>("load_config");
-      return JSON.parse(resultJson) as NixDashboardConfig;
+      return dashboardConfigSchema.parse(JSON.parse(resultJson));
     },
   });
 
   useEffect(() => {
-    if (configData?.nixosRebuild) {
-      setFlakePath(configData.nixosRebuild.flakePath || "");
-      setHostname(configData.nixosRebuild.hostname || "");
-      setPreCommands(configData.nixosRebuild.preCommands?.join("\n") || "");
-      setRebuildOptions(
-        configData.nixosRebuild.rebuildOptions?.join(" ") || "",
-      );
-      setUseSudo(configData.nixosRebuild.useSudo ?? true);
-      setUseNom(configData.nixosRebuild.useNom ?? true);
+    if (!configData || isDirty) {
+      return;
     }
-  }, [configData]);
+    const rebuild = configData.nixosRebuild;
+    setFlakePath(rebuild?.flakePath ?? "");
+    setHostname(rebuild?.hostname ?? "");
+    setPreCommands(formatLineList(rebuild?.preCommands));
+    setRebuildOptions(formatLineList(rebuild?.rebuildOptions));
+    setUseSudo(rebuild?.useSudo ?? true);
+    setUseNom(rebuild?.useNom ?? true);
+  }, [configData, isDirty]);
+
+  function markEdited<T>(setter: (value: T) => void) {
+    return (value: T) => {
+      setter(value);
+      setIsDirty(true);
+      if (saveMutation.isSuccess || saveMutation.isError) {
+        saveMutation.reset();
+      }
+    };
+  }
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -53,14 +79,8 @@ function Settings() {
         nixosRebuild: {
           flakePath,
           hostname,
-          preCommands: preCommands
-            .split("\n")
-            .map((cmd) => cmd.trim())
-            .filter((cmd) => cmd.length > 0),
-          rebuildOptions: rebuildOptions
-            .split(" ")
-            .map((opt) => opt.trim())
-            .filter((opt) => opt.length > 0),
+          preCommands: parseLineList(preCommands),
+          rebuildOptions: parseLineList(rebuildOptions),
           useSudo,
           useNom,
         },
@@ -70,9 +90,12 @@ function Settings() {
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["config"] });
+      setIsDirty(false);
+      void queryClient.invalidateQueries({ queryKey: ["config"] });
     },
   });
+
+  const showInitialLoading = isLoadingConfig && !loadError;
 
   return (
     <div className="flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-6">
@@ -80,7 +103,7 @@ function Settings() {
         <Heading level={1}>Settings</Heading>
       </div>
 
-      {isFetching && (
+      {showInitialLoading && (
         <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
           <div className="flex items-center gap-3">
             <ProgressCircle
@@ -93,7 +116,29 @@ function Settings() {
         </div>
       )}
 
-      {!isFetching && (
+      {loadError && (
+        <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
+          <div className="flex flex-col items-start gap-3">
+            <div
+              role="alert"
+              className="w-full rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20"
+            >
+              <Text>
+                Could not load configuration: {formatInvokeError(loadError)}
+              </Text>
+            </div>
+            <Button
+              variant="secondary"
+              onPress={() => void refetch()}
+              isDisabled={isFetching}
+            >
+              Retry
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!showInitialLoading && !loadError && (
         <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
           <div className="mb-4">
             <Heading level={2}>NixOS Rebuild Configuration</Heading>
@@ -103,36 +148,36 @@ function Settings() {
             <TextField
               label="Flake Path"
               value={flakePath}
-              onChange={setFlakePath}
+              onChange={markEdited(setFlakePath)}
               placeholder="~/dev/repos/nixos-configuration"
             />
 
             <TextField
               label="Hostname"
               value={hostname}
-              onChange={setHostname}
+              onChange={markEdited(setHostname)}
               placeholder="conao-nixos-helios"
             />
 
-            <TextField
+            <TextArea
               label="Pre-build Commands (one per line)"
               value={preCommands}
-              onChange={setPreCommands}
-              placeholder="nix flake update&#10;git add ."
+              onChange={markEdited(setPreCommands)}
+              placeholder={"nix flake update\ngit add ."}
             />
 
-            <TextField
-              label="Rebuild Options (space-separated)"
+            <TextArea
+              label="Rebuild Options (one argument per line)"
               value={rebuildOptions}
-              onChange={setRebuildOptions}
-              placeholder="--log-format internal-json -v --show-trace"
+              onChange={markEdited(setRebuildOptions)}
+              placeholder={"--log-format\ninternal-json\n-v\n--show-trace"}
             />
 
             <div className="flex flex-col gap-2">
-              <Checkbox isSelected={useSudo} onChange={setUseSudo}>
+              <Checkbox isSelected={useSudo} onChange={markEdited(setUseSudo)}>
                 Use sudo
               </Checkbox>
-              <Checkbox isSelected={useNom} onChange={setUseNom}>
+              <Checkbox isSelected={useNom} onChange={markEdited(setUseNom)}>
                 Use nom for output formatting
               </Checkbox>
             </div>
@@ -154,12 +199,13 @@ function Settings() {
             )}
 
             {saveMutation.isError && (
-              <div className="rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
+              <div
+                role="alert"
+                className="rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20"
+              >
                 <Text>
                   Failed to save configuration:{" "}
-                  {saveMutation.error instanceof Error
-                    ? saveMutation.error.message
-                    : "Unknown error"}
+                  {formatInvokeError(saveMutation.error)}
                 </Text>
               </div>
             )}

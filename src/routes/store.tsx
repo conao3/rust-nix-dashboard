@@ -2,7 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
-import { filterGcRoots } from "../lib/inspection";
+import {
+  ansiToPlainText,
+  filterGcRoots,
+  formatInvokeError,
+} from "../lib/inspection";
 import {
   Button,
   Heading,
@@ -15,8 +19,7 @@ import {
   AccordionItemPanel,
   Badge,
 } from "@react-spectrum/s2";
-import type { NixStoreStats, NixGcRootsSummary } from "../types/nix";
-import Anser from "anser";
+import { gcRootsSummarySchema, storeStatsSchema } from "../types/nix";
 import { filesize } from "filesize";
 
 export const Route = createFileRoute("/store")({
@@ -39,7 +42,7 @@ function Store() {
     queryKey: ["nix-store-stats"],
     queryFn: async () => {
       const resultJson = await invoke<string>("nix_store_stats");
-      return JSON.parse(resultJson) as NixStoreStats;
+      return storeStatsSchema.parse(JSON.parse(resultJson));
     },
   });
 
@@ -52,7 +55,7 @@ function Store() {
     queryKey: ["nix-store-gc-roots"],
     queryFn: async () => {
       const resultJson = await invoke<string>("nix_store_gc_roots");
-      return JSON.parse(resultJson) as NixGcRootsSummary;
+      return gcRootsSummarySchema.parse(JSON.parse(resultJson));
     },
     enabled: showGcRoots,
   });
@@ -134,7 +137,7 @@ function Store() {
         {statsError && (
           <div className="flex flex-col items-start gap-2">
             <p role="alert">
-              Could not load store information: {String(statsError)}
+              Could not load store information: {formatInvokeError(statsError)}
             </p>
             <Button variant="secondary" onPress={() => void refetchStats()}>
               Retry
@@ -200,7 +203,7 @@ function Store() {
               {rootsError && (
                 <div className="flex flex-col items-start gap-2">
                   <p role="alert">
-                    Could not load GC roots: {String(rootsError)}
+                    Could not load GC roots: {formatInvokeError(rootsError)}
                   </p>
                   <Button
                     variant="secondary"
@@ -313,12 +316,14 @@ function Store() {
           </div>
         )}
         {gcError && (
-          <p role="alert">Garbage collection failed: {String(gcError)}</p>
+          <p role="alert">
+            Garbage collection failed: {formatInvokeError(gcError)}
+          </p>
         )}
         {gcOutput && (
           <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
             <pre className="whitespace-pre-wrap text-sm font-mono">
-              {Anser.ansiToText(gcOutput)}
+              {ansiToPlainText(gcOutput)}
             </pre>
           </div>
         )}
@@ -353,13 +358,14 @@ function Store() {
         )}
         {optimiseMutation.error && (
           <p role="alert">
-            Store optimisation failed: {String(optimiseMutation.error)}
+            Store optimisation failed:{" "}
+            {formatInvokeError(optimiseMutation.error)}
           </p>
         )}
         {optimiseOutput && (
           <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
             <pre className="whitespace-pre-wrap text-sm font-mono">
-              {Anser.ansiToText(optimiseOutput)}
+              {ansiToPlainText(optimiseOutput)}
             </pre>
           </div>
         )}

@@ -2,9 +2,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
+import { ansiToPlainText, formatInvokeError } from "../lib/inspection";
 import { Button, Heading, Text, ProgressCircle } from "@react-spectrum/s2";
-import type { NixProfileListResult } from "../types/nix";
-import Anser from "anser";
+import { profileListSchema } from "../types/nix";
 
 export const Route = createFileRoute("/profile")({
   component: Profile,
@@ -23,7 +23,7 @@ function Profile() {
     queryKey: ["nix-profile-list"],
     queryFn: async () => {
       const resultJson = await invoke<string>("nix_profile_list");
-      return JSON.parse(resultJson) as NixProfileListResult;
+      return profileListSchema.parse(JSON.parse(resultJson));
     },
   });
 
@@ -31,8 +31,13 @@ function Profile() {
     mutationFn: async (index: number) => {
       await invoke<string>("nix_profile_remove", { index });
     },
+    onMutate: () => {
+      upgradeMutation.reset();
+      rollbackMutation.reset();
+    },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["nix-profile-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["nix-profile-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["nix-profile-history"] });
     },
   });
 
@@ -40,13 +45,19 @@ function Profile() {
     mutationFn: async (index?: number) => {
       await invoke<string>("nix_profile_upgrade", { index });
     },
+    onMutate: () => {
+      removeMutation.reset();
+      rollbackMutation.reset();
+    },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["nix-profile-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["nix-profile-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["nix-profile-history"] });
     },
   });
 
   const {
     data: historyData,
+    error: historyError,
     isFetching: isFetchingHistory,
     refetch: refetchHistory,
   } = useQuery({
@@ -61,9 +72,13 @@ function Profile() {
     mutationFn: async () => {
       await invoke<string>("nix_profile_rollback");
     },
+    onMutate: () => {
+      removeMutation.reset();
+      upgradeMutation.reset();
+    },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["nix-profile-list"] });
-      queryClient.invalidateQueries({ queryKey: ["nix-profile-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["nix-profile-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["nix-profile-history"] });
     },
   });
 
@@ -71,10 +86,21 @@ function Profile() {
     ? Object.entries(profileData.elements)
     : [];
 
-  const historyHtml = useMemo(() => {
+  const historyText = useMemo(() => {
     if (!historyData) return "";
-    return Anser.ansiToHtml(historyData, { use_classes: false });
+    return ansiToPlainText(historyData);
   }, [historyData]);
+
+  const mutationPending =
+    removeMutation.isPending ||
+    upgradeMutation.isPending ||
+    rollbackMutation.isPending;
+
+  const isUpgradeAllPending =
+    upgradeMutation.isPending && upgradeMutation.variables === undefined;
+
+  const mutationError =
+    removeMutation.error ?? upgradeMutation.error ?? rollbackMutation.error;
 
   return (
     <div className="flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-6">
@@ -84,26 +110,22 @@ function Profile() {
           <div className="flex gap-2">
             <Button
               variant="secondary"
-              onPress={() => {
-                setShowHistory(!showHistory);
-                if (!showHistory) {
-                  refetchHistory();
-                }
-              }}
+              onPress={() => setShowHistory((shown) => !shown)}
             >
               {showHistory ? "Hide History" : "Show History"}
             </Button>
             <Button
               variant="secondary"
-              onPress={() => refetch()}
-              isDisabled={isFetching}
+              onPress={() => void refetch()}
+              isDisabled={isFetching || mutationPending}
             >
               Refresh
             </Button>
             <Button
               variant="accent"
               onPress={() => upgradeMutation.mutate(undefined)}
-              isPending={upgradeMutation.isPending}
+              isPending={isUpgradeAllPending}
+              isDisabled={mutationPending && !isUpgradeAllPending}
             >
               Upgrade All
             </Button>
@@ -111,7 +133,7 @@ function Profile() {
         </div>
 
         {isFetching && (
-          <div className="flex items-center gap-3 rounded border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
+          <div className="mb-4 flex items-center gap-3 rounded border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
             <ProgressCircle
               aria-label="Loading profile"
               isIndeterminate
@@ -122,8 +144,22 @@ function Profile() {
         )}
 
         {error && (
-          <div className="rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
-            <Text>{String(error)}</Text>
+          <div
+            role="alert"
+            className="mb-4 rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20"
+          >
+            <Text>Could not load profile: {formatInvokeError(error)}</Text>
+          </div>
+        )}
+
+        {mutationError && (
+          <div
+            role="alert"
+            className="mb-4 rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20"
+          >
+            <Text>
+              Profile operation failed: {formatInvokeError(mutationError)}
+            </Text>
           </div>
         )}
 
@@ -135,6 +171,7 @@ function Profile() {
                 variant="negative"
                 onPress={() => rollbackMutation.mutate()}
                 isPending={rollbackMutation.isPending}
+                isDisabled={mutationPending && !rollbackMutation.isPending}
               >
                 Rollback to Previous
               </Button>
@@ -149,18 +186,31 @@ function Profile() {
                 <Text>Loading profile history...</Text>
               </div>
             )}
-            {!isFetchingHistory && historyData && (
+            {historyError && (
+              <div className="flex flex-col items-start gap-2 rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
+                <p role="alert">
+                  Could not load profile history:{" "}
+                  {formatInvokeError(historyError)}
+                </p>
+                <Button
+                  variant="secondary"
+                  onPress={() => void refetchHistory()}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
+            {!isFetchingHistory && !historyError && historyData && (
               <div className="rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
-                <pre
-                  className="whitespace-pre-wrap text-sm font-mono"
-                  dangerouslySetInnerHTML={{ __html: historyHtml }}
-                />
+                <pre className="whitespace-pre-wrap text-sm font-mono">
+                  {historyText}
+                </pre>
               </div>
             )}
           </div>
         )}
 
-        {!isFetching && profileEntries.length === 0 && (
+        {!isFetching && !error && profileEntries.length === 0 && (
           <div className="rounded border border-gray-200 bg-gray-50 p-6 text-center dark:border-gray-700 dark:bg-gray-800/50">
             <Text>No packages installed in profile.</Text>
           </div>
@@ -168,41 +218,51 @@ function Profile() {
 
         {!isFetching && profileEntries.length > 0 && (
           <div className="flex flex-col gap-2">
-            {profileEntries.map(([packageName, element], index) => (
-              <div
-                key={packageName}
-                className="flex items-center justify-between rounded border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800"
-              >
-                <div className="flex-1">
-                  <div className="font-semibold">{packageName}</div>
-                  <div className="text-sm text-gray-600 dark:text-gray-400">
-                    Index: {index}
-                    {!element.active && " (inactive)"}
-                  </div>
-                  {element.storePaths && element.storePaths.length > 0 && (
-                    <div className="mt-1 text-xs text-gray-500 dark:text-gray-500 font-mono">
-                      {element.storePaths[0]}
+            {profileEntries.map(([packageName, element], index) => {
+              const rowUpgradePending =
+                upgradeMutation.isPending &&
+                upgradeMutation.variables === index;
+              const rowRemovePending =
+                removeMutation.isPending && removeMutation.variables === index;
+
+              return (
+                <div
+                  key={packageName}
+                  className="flex items-center justify-between rounded border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800"
+                >
+                  <div className="flex-1">
+                    <div className="font-semibold">{packageName}</div>
+                    <div className="text-sm text-gray-600 dark:text-gray-400">
+                      Index: {index}
+                      {!element.active && " (inactive)"}
                     </div>
-                  )}
+                    {element.storePaths.length > 0 && (
+                      <div className="mt-1 text-xs text-gray-500 dark:text-gray-500 font-mono">
+                        {element.storePaths[0]}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="secondary"
+                      onPress={() => upgradeMutation.mutate(index)}
+                      isPending={rowUpgradePending}
+                      isDisabled={mutationPending && !rowUpgradePending}
+                    >
+                      Upgrade
+                    </Button>
+                    <Button
+                      variant="negative"
+                      onPress={() => removeMutation.mutate(index)}
+                      isPending={rowRemovePending}
+                      isDisabled={mutationPending && !rowRemovePending}
+                    >
+                      Remove
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <Button
-                    variant="secondary"
-                    onPress={() => upgradeMutation.mutate(index)}
-                    isPending={upgradeMutation.isPending}
-                  >
-                    Upgrade
-                  </Button>
-                  <Button
-                    variant="negative"
-                    onPress={() => removeMutation.mutate(index)}
-                    isPending={removeMutation.isPending}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

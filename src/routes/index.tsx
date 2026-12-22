@@ -5,9 +5,12 @@ import { revalidateLogic, useForm } from "@tanstack/react-form";
 import { ListBox, ListBoxItem } from "react-aria-components";
 import { invoke } from "../lib/tauri";
 import {
-  externalWebUrl,
+  buildDependencyTreeModel,
   filterSearchResults,
+  formatInvokeError,
+  nixAttributePath,
   packageAttribute,
+  parsePackageDetail,
   shellArgument,
 } from "../lib/inspection";
 import {
@@ -37,7 +40,11 @@ import Copy from "@react-spectrum/s2/icons/Copy";
 import Checkmark from "@react-spectrum/s2/icons/Checkmark";
 import { clsx } from "clsx";
 import * as z from "zod";
-import type { NixPackageDetail } from "../types/nix";
+import {
+  derivationsSchema,
+  searchResultsSchema,
+  type NixParsedDerivations,
+} from "../types/nix";
 
 export const Route = createFileRoute("/")({
   component: Index,
@@ -61,29 +68,6 @@ const searchForm = z.object({
 });
 
 type SearchForm = z.infer<typeof searchForm>;
-
-const searchResultsSchema = z.record(
-  z.string(),
-  z.object({
-    pname: z.string(),
-    version: z.string(),
-    description: z
-      .string()
-      .nullish()
-      .transform((value) => value ?? undefined),
-  }),
-);
-
-const derivationsSchema = z.looseObject({
-  derivations: z.record(
-    z.string(),
-    z.looseObject({
-      name: z.string(),
-      system: z.string(),
-      inputs: z.looseObject({ drvs: z.record(z.string(), z.unknown()) }),
-    }),
-  ),
-});
 
 function getStoredSystem(): SearchForm["system"] {
   if (typeof window === "undefined") return "x86_64-linux";
@@ -247,7 +231,7 @@ function PackageDetail(props: PackageDetailProps) {
       const resultJson = await invoke<string>("nix_package_detail", {
         packageKey: props.packageKey,
       });
-      return JSON.parse(resultJson) as NixPackageDetail;
+      return parsePackageDetail(JSON.parse(resultJson));
     },
   });
 
@@ -266,58 +250,40 @@ function PackageDetail(props: PackageDetailProps) {
   });
 
   const packageName = packageAttribute(props.packageKey);
-  const homepage = externalWebUrl(detail?.homepage);
-  const changelog = externalWebUrl(detail?.changelog);
+  const homepages = detail?.homepages ?? [];
+  const changelogs = detail?.changelogs ?? [];
+  const licenses = detail?.licenses ?? [];
+  const platforms = detail?.platforms ?? [];
   const commands = packageName
     ? {
         profile: `nix profile install ${shellArgument(`nixpkgs#${packageName}`)}`,
-        nixos: `environment.systemPackages = [ pkgs.${packageName} ];`,
+        nixos: `environment.systemPackages = [ pkgs.${nixAttributePath(packageName)} ];`,
         shell: `nix-shell -p ${shellArgument(packageName)}`,
         env: `nix-env -iA ${shellArgument(`nixpkgs.${packageName}`)}`,
       }
     : undefined;
 
-  function extractPackageName(path: string) {
-    const parts = path.split("/");
-    const lastPart = parts[parts.length - 1];
-    return lastPart.replace(/^[a-z0-9]+-/, "").replace(/\.drv$/, "");
-  }
-
-  function buildDependencyTree(drvResult: z.infer<typeof derivationsSchema>) {
-    if (!drvResult) return null;
-
-    const drvEntries = Object.entries(drvResult.derivations);
-    if (drvEntries.length === 0) return null;
-
-    const [mainDrvPath, mainDrv] = drvEntries[0];
-    const mainName = mainDrv.name;
-
-    const inputDrvs = Object.keys(mainDrv.inputs.drvs);
+  function buildDependencyTree(drvResult: NixParsedDerivations) {
+    const tree = buildDependencyTreeModel(drvResult, props.pname);
+    if (!tree) return null;
 
     return (
-      <TreeViewItem key={mainDrvPath} id={mainDrvPath} textValue={mainName}>
+      <TreeViewItem key={tree.drvPath} id={tree.drvPath} textValue={tree.name}>
         <TreeViewItemContent>
           <Text>
             <span className="flex flex-col">
-              <span className="font-semibold">{mainName}</span>
+              <span className="font-semibold">{tree.name}</span>
               <span className="text-xs text-gray-600 dark:text-gray-400">
-                {mainDrv.system}
+                {tree.system}
               </span>
             </span>
           </Text>
         </TreeViewItemContent>
-        {inputDrvs.map((drvPath, idx) => {
-          const name = extractPackageName(drvPath);
-          return (
-            <TreeViewItem
-              key={drvPath}
-              id={`${drvPath}-${idx}`}
-              textValue={name}
-            >
-              <TreeViewItemContent>{name}</TreeViewItemContent>
-            </TreeViewItem>
-          );
-        })}
+        {tree.inputs.map((input) => (
+          <TreeViewItem key={input.id} id={input.id} textValue={input.name}>
+            <TreeViewItemContent>{input.name}</TreeViewItemContent>
+          </TreeViewItem>
+        ))}
       </TreeViewItem>
     );
   }
@@ -357,7 +323,7 @@ function PackageDetail(props: PackageDetailProps) {
         )}
         {detailError && (
           <p role="alert">
-            Could not load package metadata: {String(detailError)}
+            Could not load package metadata: {formatInvokeError(detailError)}
           </p>
         )}
         {!isFetching && (
@@ -424,15 +390,20 @@ function PackageDetail(props: PackageDetailProps) {
             </div>
             <div>
               <div className="text-sm font-semibold mb-1">Homepage</div>
-              {homepage ? (
-                <a
-                  href={homepage}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  {homepage}
-                </a>
+              {homepages.length > 0 ? (
+                <div className="flex flex-col gap-1">
+                  {homepages.map((homepage) => (
+                    <a
+                      key={homepage}
+                      href={homepage}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="break-all text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {homepage}
+                    </a>
+                  ))}
+                </div>
               ) : (
                 <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
                   Not available
@@ -441,15 +412,20 @@ function PackageDetail(props: PackageDetailProps) {
             </div>
             <div>
               <div className="text-sm font-semibold mb-1">Changelog</div>
-              {changelog ? (
-                <a
-                  href={changelog}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  {changelog}
-                </a>
+              {changelogs.length > 0 ? (
+                <div className="flex flex-col gap-1">
+                  {changelogs.map((changelog) => (
+                    <a
+                      key={changelog}
+                      href={changelog}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="break-all text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {changelog}
+                    </a>
+                  ))}
+                </div>
               ) : (
                 <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
                   Not available
@@ -458,33 +434,34 @@ function PackageDetail(props: PackageDetailProps) {
             </div>
             <div>
               <div className="text-sm font-semibold mb-1">License</div>
-              {detail?.license ? (
-                <div className="flex flex-col gap-1">
-                  {detail.license.fullName ? (
-                    <Text>{detail.license.fullName}</Text>
-                  ) : (
-                    <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
-                      Not available
-                    </Text>
-                  )}
-                  {detail.license.spdxId && (
-                    <div className="text-sm text-gray-600 dark:text-gray-400">
-                      SPDX: {detail.license.spdxId}
-                    </div>
-                  )}
-                  {detail.license.free !== undefined && (
-                    <div className="flex items-center gap-2 text-sm">
-                      {detail.license.free ? (
-                        <span className="rounded bg-green-200 px-2 py-1 text-xs dark:bg-green-700">
-                          Free Software
-                        </span>
-                      ) : (
-                        <span className="rounded bg-orange-200 px-2 py-1 text-xs dark:bg-orange-700">
-                          Non-Free
-                        </span>
+              {licenses.length > 0 ? (
+                <div className="flex flex-col gap-2">
+                  {licenses.map((license, idx) => (
+                    <div
+                      key={`${license.spdxId ?? license.label}-${idx}`}
+                      className="flex flex-col gap-1"
+                    >
+                      <Text>{license.label}</Text>
+                      {license.spdxId && (
+                        <div className="text-sm text-gray-600 dark:text-gray-400">
+                          SPDX: {license.spdxId}
+                        </div>
+                      )}
+                      {license.free !== undefined && (
+                        <div className="flex items-center gap-2 text-sm">
+                          {license.free ? (
+                            <span className="rounded bg-green-200 px-2 py-1 text-xs dark:bg-green-700">
+                              Free Software
+                            </span>
+                          ) : (
+                            <span className="rounded bg-orange-200 px-2 py-1 text-xs dark:bg-orange-700">
+                              Non-Free
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
-                  )}
+                  ))}
                 </div>
               ) : (
                 <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
@@ -494,9 +471,9 @@ function PackageDetail(props: PackageDetailProps) {
             </div>
             <div>
               <div className="text-sm font-semibold mb-1">Platforms</div>
-              {detail?.platforms && detail.platforms.length > 0 ? (
+              {platforms.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
-                  {detail.platforms.map((platform) => (
+                  {platforms.map((platform) => (
                     <span
                       key={platform}
                       className="rounded bg-gray-200 px-2 py-1 text-xs dark:bg-gray-700"
@@ -528,7 +505,8 @@ function PackageDetail(props: PackageDetailProps) {
                 </div>
               ) : dependenciesError ? (
                 <p role="alert">
-                  Could not load build dependencies: {String(dependenciesError)}
+                  Could not load build dependencies:{" "}
+                  {formatInvokeError(dependenciesError)}
                 </p>
               ) : dependencies &&
                 Object.keys(dependencies.derivations).length > 0 ? (
@@ -781,7 +759,7 @@ function Index() {
             role="alert"
             className="rounded border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20"
           >
-            <Text>{String(error)}</Text>
+            <Text>{formatInvokeError(error)}</Text>
           </div>
         </div>
       )}
