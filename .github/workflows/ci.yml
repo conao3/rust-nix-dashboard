@@ -1,6 +1,6 @@
 name: CI
 
-'on':
+"on":
   push:
     branches: [master]
   pull_request:
@@ -23,16 +23,22 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
       - uses: actions/setup-node@v7.2.0
         with:
-          node-version: '26'
-      - uses: pnpm/action-setup@v6.1.1
+          node-version: "26"
+          cache: pnpm
       - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: src-tauri
       - name: Install Tauri build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev libxdo-dev librsvg2-dev pkg-config protobuf-compiler
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+      - run: make fmt-check
       - run: make typecheck
+      - run: make lint
+      - run: pnpm build
       - run: make test

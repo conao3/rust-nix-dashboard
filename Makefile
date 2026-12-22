@@ -1,6 +1,6 @@
 .PHONY: install
 install:
-	pnpm install
+	pnpm install --frozen-lockfile
 
 .PHONY: dev
 dev:
@@ -16,7 +16,16 @@ build:
 
 .PHONY: typecheck
 typecheck:
+	pnpm tsr generate
 	pnpm tsc --noEmit
+
+.PHONY: lint
+lint:
+	cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+.PHONY: fmt-check
+fmt-check:
+	cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
 
 .PHONY: test
 test:
@@ -25,4 +34,4 @@ test:
 
 .PHONY: clean
 clean:
-	rm -rf node_modules dist target src-tauri/target
+	rm -rf node_modules dist target src-tauri/target src/routeTree.gen.ts

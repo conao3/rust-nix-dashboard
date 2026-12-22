@@ -15,6 +15,8 @@
     flake-parts.lib.mkFlake { inherit inputs; } {
       systems = [
         "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
         "aarch64-darwin"
       ];
 
@@ -65,12 +67,16 @@
             projectRootFile = "flake.nix";
             programs = {
               nixfmt.enable = true;
-              rustfmt.enable = true;
+              rustfmt = {
+                enable = true;
+                edition = "2021";
+              };
               prettier.enable = true;
             };
             settings.global.excludes = [
               "pnpm-lock.yaml"
               "src-tauri/gen/*"
+              "src/routeTree.gen.ts"
             ];
           };
         };
