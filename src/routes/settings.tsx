@@ -2,11 +2,13 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
+import { formatInvokeError, parseLineList } from "../lib/inspection";
 import {
-  formatInvokeError,
-  formatLineList,
-  parseLineList,
-} from "../lib/inspection";
+  defaultFormValues,
+  nextFormValues,
+  settingsViewFlags,
+  type SettingsFormValues,
+} from "../lib/settings";
 import {
   Button,
   Heading,
@@ -27,12 +29,7 @@ export const Route = createFileRoute("/settings")({
 
 function Settings() {
   const queryClient = useQueryClient();
-  const [flakePath, setFlakePath] = useState("");
-  const [hostname, setHostname] = useState("");
-  const [preCommands, setPreCommands] = useState("");
-  const [rebuildOptions, setRebuildOptions] = useState("");
-  const [useSudo, setUseSudo] = useState(true);
-  const [useNom, setUseNom] = useState(true);
+  const [form, setForm] = useState<SettingsFormValues>(defaultFormValues);
   const [isDirty, setIsDirty] = useState(false);
 
   const {
@@ -50,21 +47,12 @@ function Settings() {
   });
 
   useEffect(() => {
-    if (!configData || isDirty) {
-      return;
-    }
-    const rebuild = configData.nixosRebuild;
-    setFlakePath(rebuild?.flakePath ?? "");
-    setHostname(rebuild?.hostname ?? "");
-    setPreCommands(formatLineList(rebuild?.preCommands));
-    setRebuildOptions(formatLineList(rebuild?.rebuildOptions));
-    setUseSudo(rebuild?.useSudo ?? true);
-    setUseNom(rebuild?.useNom ?? true);
+    setForm((current) => nextFormValues(configData, isDirty, current));
   }, [configData, isDirty]);
 
-  function markEdited<T>(setter: (value: T) => void) {
-    return (value: T) => {
-      setter(value);
+  function markEdited<K extends keyof SettingsFormValues>(field: K) {
+    return (value: SettingsFormValues[K]) => {
+      setForm((current) => ({ ...current, [field]: value }));
       setIsDirty(true);
       if (saveMutation.isSuccess || saveMutation.isError) {
         saveMutation.reset();
@@ -77,12 +65,12 @@ function Settings() {
       const config: NixDashboardConfig = {
         systemArchitecture: configData?.systemArchitecture,
         nixosRebuild: {
-          flakePath,
-          hostname,
-          preCommands: parseLineList(preCommands),
-          rebuildOptions: parseLineList(rebuildOptions),
-          useSudo,
-          useNom,
+          flakePath: form.flakePath,
+          hostname: form.hostname,
+          preCommands: parseLineList(form.preCommands),
+          rebuildOptions: parseLineList(form.rebuildOptions),
+          useSudo: form.useSudo,
+          useNom: form.useNom,
         },
       };
       await invoke<string>("save_config", {
@@ -95,7 +83,12 @@ function Settings() {
     },
   });
 
-  const showInitialLoading = isLoadingConfig && !loadError;
+  const view = settingsViewFlags({
+    hasConfigData: configData !== undefined,
+    isDirty,
+    isPending: isLoadingConfig,
+    hasLoadError: loadError !== null,
+  });
 
   return (
     <div className="flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-6">
@@ -103,7 +96,7 @@ function Settings() {
         <Heading level={1}>Settings</Heading>
       </div>
 
-      {showInitialLoading && (
+      {view.showInitialLoading && (
         <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
           <div className="flex items-center gap-3">
             <ProgressCircle
@@ -116,7 +109,7 @@ function Settings() {
         </div>
       )}
 
-      {loadError && (
+      {view.showErrorCard && (
         <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
           <div className="flex flex-col items-start gap-3">
             <div
@@ -138,7 +131,7 @@ function Settings() {
         </div>
       )}
 
-      {!showInitialLoading && !loadError && (
+      {view.showForm && (
         <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
           <div className="mb-4">
             <Heading level={2}>NixOS Rebuild Configuration</Heading>
@@ -147,37 +140,43 @@ function Settings() {
           <div className="flex flex-col gap-4">
             <TextField
               label="Flake Path"
-              value={flakePath}
-              onChange={markEdited(setFlakePath)}
+              value={form.flakePath}
+              onChange={markEdited("flakePath")}
               placeholder="/home/example/nixos-config"
             />
 
             <TextField
               label="Hostname"
-              value={hostname}
-              onChange={markEdited(setHostname)}
+              value={form.hostname}
+              onChange={markEdited("hostname")}
               placeholder="nixos-host"
             />
 
             <TextArea
               label="Pre-build Commands (one per line)"
-              value={preCommands}
-              onChange={markEdited(setPreCommands)}
+              value={form.preCommands}
+              onChange={markEdited("preCommands")}
               placeholder={"nix flake update\ngit add ."}
             />
 
             <TextArea
               label="Rebuild Options (one argument per line)"
-              value={rebuildOptions}
-              onChange={markEdited(setRebuildOptions)}
+              value={form.rebuildOptions}
+              onChange={markEdited("rebuildOptions")}
               placeholder={"--log-format\ninternal-json\n-v\n--show-trace"}
             />
 
             <div className="flex flex-col gap-2">
-              <Checkbox isSelected={useSudo} onChange={markEdited(setUseSudo)}>
+              <Checkbox
+                isSelected={form.useSudo}
+                onChange={markEdited("useSudo")}
+              >
                 Use sudo
               </Checkbox>
-              <Checkbox isSelected={useNom} onChange={markEdited(setUseNom)}>
+              <Checkbox
+                isSelected={form.useNom}
+                onChange={markEdited("useNom")}
+              >
                 Use nom for output formatting
               </Checkbox>
             </div>
