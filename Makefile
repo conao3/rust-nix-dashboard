@@ -32,6 +32,10 @@ test:
 	pnpm test
 	cargo test --locked --manifest-path src-tauri/Cargo.toml
 
+.PHONY: proofs
+proofs:
+	set -e; for file in proofs/*.lean; do lean -DwarningAsError=true "$$file"; done
+
 .PHONY: clean
 clean:
 	rm -rf node_modules dist target src-tauri/target src/routeTree.gen.ts

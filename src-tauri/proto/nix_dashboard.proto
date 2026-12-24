@@ -55,7 +55,11 @@ message ProfileListResponse {
 }
 
 message ProfileRemoveRequest {
-  uint32 index = 1;
+  reserved 1;
+  reserved "index";
+
+  // Element name as reported by ProfileList.
+  string element = 2;
 }
 
 message ProfileRemoveResponse {
@@ -63,7 +67,16 @@ message ProfileRemoveResponse {
 }
 
 message ProfileUpgradeRequest {
-  optional uint32 index = 1;
+  reserved 1;
+  reserved "index";
+
+  // A request without a target is rejected with INVALID_ARGUMENT.
+  oneof target {
+    // Element name as reported by ProfileList.
+    string element = 2;
+    // Upgrade every element. Must be true when set.
+    bool all = 3;
+  }
 }
 
 message ProfileUpgradeResponse {

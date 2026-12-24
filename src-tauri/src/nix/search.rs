@@ -1,9 +1,13 @@
-use std::process::{Command, Output};
+use std::{
+    process::{Command, Output},
+    time::Duration,
+};
 
-use super::process::{self, NixError};
+use super::process::{self, Limits, NixError};
 
 const SEARCH: &str = "nix search";
 const NO_RESULTS: &str = "error: no results for the given search term(s)!";
+const EVAL_LIMITS: Limits = Limits::data(Duration::from_secs(5 * 60));
 
 fn valid_system(system: &str) -> bool {
     system.len() <= 80
@@ -52,8 +56,8 @@ fn search_result(output: Output) -> Result<String, NixError> {
     Ok(process::stdout_object(output, SEARCH)?)
 }
 
-pub fn nix_search_sync(query: &str, system: &str) -> Result<String, NixError> {
-    search_result(process::run(&mut search_command(query, system)?, SEARCH)?)
+pub async fn nix_search(query: &str, system: &str) -> Result<String, NixError> {
+    search_result(process::run(search_command(query, system)?, SEARCH, EVAL_LIMITS).await?)
 }
 
 fn valid_attr_segment(segment: &str) -> bool {
@@ -82,23 +86,21 @@ fn package_ref(package_key: &str) -> Result<String, NixError> {
     Ok(format!("nixpkgs#{package_key}"))
 }
 
-pub fn nix_package_detail_sync(package_key: &str) -> Result<String, NixError> {
+pub async fn nix_package_detail(package_key: &str) -> Result<String, NixError> {
     let flake_ref = format!("{}.meta", package_ref(package_key)?);
     let operation = "nix eval";
-    let output = process::run(
-        Command::new("nix").args(["eval", "--json", "--", &flake_ref]),
-        operation,
-    )?;
+    let mut command = Command::new("nix");
+    command.args(["eval", "--json", "--", &flake_ref]);
+    let output = process::run(command, operation, EVAL_LIMITS).await?;
     Ok(process::stdout_object(output, operation)?)
 }
 
-pub fn nix_package_dependencies_sync(package_key: &str) -> Result<String, NixError> {
+pub async fn nix_package_dependencies(package_key: &str) -> Result<String, NixError> {
     let flake_ref = package_ref(package_key)?;
     let operation = "nix derivation show";
-    let output = process::run(
-        Command::new("nix").args(["derivation", "show", "--", &flake_ref]),
-        operation,
-    )?;
+    let mut command = Command::new("nix");
+    command.args(["derivation", "show", "--", &flake_ref]);
+    let output = process::run(command, operation, EVAL_LIMITS).await?;
     Ok(process::stdout_object(output, operation)?)
 }
 

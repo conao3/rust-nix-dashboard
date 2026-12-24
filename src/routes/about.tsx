@@ -34,8 +34,9 @@ function About() {
           category, run garbage collection, and optimise the store
         </Text>
         <Text>
-          • Settings and Local gRPC API: Manage NixOS rebuild configuration and
-          expose operations over a local gRPC service
+          • Settings and Local gRPC API: Choose the default system, manage NixOS
+          rebuild configuration, and expose operations over an optional local
+          gRPC service
         </Text>
       </div>
       <div className="mt-4">

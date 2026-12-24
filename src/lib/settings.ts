@@ -1,7 +1,9 @@
 import { formatLineList } from "./inspection.ts";
+import { DEFAULT_SYSTEM } from "./systems.ts";
 import type { NixDashboardConfig } from "../types/config.ts";
 
 export interface SettingsFormValues {
+  systemArchitecture: string;
   flakePath: string;
   hostname: string;
   preCommands: string;
@@ -11,6 +13,7 @@ export interface SettingsFormValues {
 }
 
 export const defaultFormValues: SettingsFormValues = {
+  systemArchitecture: DEFAULT_SYSTEM,
   flakePath: "",
   hostname: "",
   preCommands: "",
@@ -24,6 +27,7 @@ export function formValuesFromConfig(
 ): SettingsFormValues {
   const rebuild = config.nixosRebuild;
   return {
+    systemArchitecture: config.systemArchitecture ?? DEFAULT_SYSTEM,
     flakePath: rebuild?.flakePath ?? "",
     hostname: rebuild?.hostname ?? "",
     preCommands: formatLineList(rebuild?.preCommands),

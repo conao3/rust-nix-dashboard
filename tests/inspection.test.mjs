@@ -397,12 +397,14 @@ test("property: filterSearchResults and filterGcRoots are monotonic and determin
       { maxKeys: 8 },
     )
     .map((dict) => {
-      const categories = {};
-      let total = 0;
-      for (const [name, items] of Object.entries(dict)) {
-        categories[name] = { count: items.length, items };
-        total += items.length;
-      }
+      // Object.fromEntries keeps a generated "__proto__" key as a category.
+      const categories = Object.fromEntries(
+        Object.entries(dict).map(([name, items]) => [
+          name,
+          { count: items.length, items },
+        ]),
+      );
+      const total = Object.values(dict).flat().length;
       return { total, categories };
     });
 

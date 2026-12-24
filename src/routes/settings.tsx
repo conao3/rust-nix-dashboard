@@ -16,12 +16,13 @@ import {
   TextArea,
   TextField,
   Checkbox,
+  Picker,
+  PickerItem,
   ProgressCircle,
 } from "@react-spectrum/s2";
-import {
-  dashboardConfigSchema,
-  type NixDashboardConfig,
-} from "../types/config";
+import { configQueryOptions } from "../lib/config-query";
+import { systemOptions } from "../lib/systems";
+import type { NixDashboardConfig } from "../types/config";
 
 export const Route = createFileRoute("/settings")({
   component: Settings,
@@ -38,13 +39,7 @@ function Settings() {
     isPending: isLoadingConfig,
     isFetching,
     refetch,
-  } = useQuery({
-    queryKey: ["config"],
-    queryFn: async () => {
-      const resultJson = await invoke<string>("load_config");
-      return dashboardConfigSchema.parse(JSON.parse(resultJson));
-    },
-  });
+  } = useQuery(configQueryOptions);
 
   useEffect(() => {
     setForm((current) => nextFormValues(configData, isDirty, current));
@@ -63,7 +58,7 @@ function Settings() {
   const saveMutation = useMutation({
     mutationFn: async () => {
       const config: NixDashboardConfig = {
-        systemArchitecture: configData?.systemArchitecture,
+        systemArchitecture: form.systemArchitecture,
         nixosRebuild: {
           flakePath: form.flakePath,
           hostname: form.hostname,
@@ -79,7 +74,9 @@ function Settings() {
     },
     onSuccess: () => {
       setIsDirty(false);
-      void queryClient.invalidateQueries({ queryKey: ["config"] });
+      void queryClient.invalidateQueries({
+        queryKey: configQueryOptions.queryKey,
+      });
     },
   });
 
@@ -134,7 +131,30 @@ function Settings() {
       {view.showForm && (
         <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
           <div className="mb-4">
+            <Heading level={2}>Package Search</Heading>
+          </div>
+
+          <Picker
+            label="Default system"
+            description="The system that new searches use."
+            value={form.systemArchitecture}
+            onChange={(key) => {
+              if (key !== null) markEdited("systemArchitecture")(String(key));
+            }}
+          >
+            {systemOptions(form.systemArchitecture).map((system) => (
+              <PickerItem key={system} id={system}>
+                {system}
+              </PickerItem>
+            ))}
+          </Picker>
+
+          <div className="mt-6 mb-4 flex flex-col gap-1">
             <Heading level={2}>NixOS Rebuild Configuration</Heading>
+            <Text>
+              nix-dashboard stores these values for your own scripts and does
+              not run a rebuild.
+            </Text>
           </div>
 
           <div className="flex flex-col gap-4">

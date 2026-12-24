@@ -19,10 +19,15 @@ import {
   AccordionItemPanel,
   Badge,
 } from "@react-spectrum/s2";
+import { ConfirmDialog } from "../components/confirm-dialog";
+import { storeConfirmation, type StoreAction } from "../lib/confirmations";
+import { storeSearchParams } from "../lib/search-params";
+import { useUrlText } from "../lib/use-url-text";
 import { gcRootsSummarySchema, storeStatsSchema } from "../types/nix";
 import { filesize } from "filesize";
 
 export const Route = createFileRoute("/store")({
+  validateSearch: storeSearchParams,
   component: Store,
 });
 
@@ -30,8 +35,15 @@ function Store() {
   const queryClient = useQueryClient();
   const [gcOutput, setGcOutput] = useState<string>("");
   const [optimiseOutput, setOptimiseOutput] = useState<string>("");
-  const [showGcRoots, setShowGcRoots] = useState(false);
-  const [rootFilter, setRootFilter] = useState("");
+  const [confirming, setConfirming] = useState<StoreAction>();
+  const { showRoots: showGcRoots = false, filter = "" } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [rootFilter, setRootFilter] = useUrlText(filter, (value) => {
+    void navigate({
+      search: (previous) => ({ ...previous, filter: value || undefined }),
+      replace: true,
+    });
+  });
 
   const {
     data: storeStats,
@@ -114,8 +126,22 @@ function Store() {
     gcMutation.isPending ||
     optimiseMutation.isPending;
 
+  function runConfirmed(action: StoreAction) {
+    switch (action.kind) {
+      case "gc":
+        return gcMutation.mutate();
+      case "optimise":
+        return optimiseMutation.mutate();
+    }
+  }
+
   return (
     <div className="flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-6">
+      <ConfirmDialog
+        confirmation={confirming && storeConfirmation(confirming)}
+        onConfirm={() => confirming && runConfirmed(confirming)}
+        onDismiss={() => setConfirming(undefined)}
+      />
       <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
         <Heading level={1}>Nix Store Management</Heading>
       </div>
@@ -177,7 +203,15 @@ function Store() {
             variant="secondary"
             aria-expanded={showGcRoots}
             aria-controls="gc-roots-panel"
-            onPress={() => setShowGcRoots((shown) => !shown)}
+            onPress={() =>
+              void navigate({
+                search: (previous) => ({
+                  ...previous,
+                  showRoots: !showGcRoots || undefined,
+                }),
+                replace: true,
+              })
+            }
           >
             {showGcRoots ? "Hide Roots" : "Show Roots"}
           </Button>
@@ -294,7 +328,12 @@ function Store() {
             </Button>
             <Button
               variant="negative"
-              onPress={() => gcMutation.mutate()}
+              onPress={() =>
+                gcDryRunMutation.mutate(undefined, {
+                  onSuccess: (preview) =>
+                    setConfirming({ kind: "gc", preview }),
+                })
+              }
               isDisabled={storeOperationPending && !gcMutation.isPending}
               isPending={gcMutation.isPending}
             >
@@ -303,7 +342,10 @@ function Store() {
           </div>
         </div>
         <div className="mb-2">
-          <Text>Remove unreferenced store paths to free up disk space.</Text>
+          <Text>
+            Remove unreferenced store paths to free up disk space. A dry run
+            shows the result before anything is deleted.
+          </Text>
         </div>
         {(gcDryRunMutation.isPending || gcMutation.isPending) && (
           <div className="flex items-center gap-3 rounded border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
@@ -312,7 +354,11 @@ function Store() {
               isIndeterminate
               size="S"
             />
-            <Text>Running garbage collection...</Text>
+            <Text>
+              {gcMutation.isPending
+                ? "Running garbage collection..."
+                : "Finding unreferenced store paths..."}
+            </Text>
           </div>
         )}
         {gcError && (
@@ -334,7 +380,7 @@ function Store() {
           <Heading level={2}>Store Optimisation</Heading>
           <Button
             variant="accent"
-            onPress={() => optimiseMutation.mutate()}
+            onPress={() => setConfirming({ kind: "optimise" })}
             isDisabled={storeOperationPending && !optimiseMutation.isPending}
             isPending={optimiseMutation.isPending}
           >

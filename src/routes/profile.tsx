@@ -4,15 +4,24 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
 import { ansiToPlainText, formatInvokeError } from "../lib/inspection";
 import { Button, Heading, Text, ProgressCircle } from "@react-spectrum/s2";
+import { ConfirmDialog } from "../components/confirm-dialog";
+import { profileConfirmation, type ProfileAction } from "../lib/confirmations";
+import { profileSearchParams } from "../lib/search-params";
 import { profileListSchema } from "../types/nix";
 
 export const Route = createFileRoute("/profile")({
+  validateSearch: profileSearchParams,
   component: Profile,
 });
 
+/** One element, or every element when `element` is null. */
+type UpgradeTarget = { element: string | null };
+
 function Profile() {
   const queryClient = useQueryClient();
-  const [showHistory, setShowHistory] = useState(false);
+  const { showHistory = false } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [confirming, setConfirming] = useState<ProfileAction>();
 
   const {
     data: profileData,
@@ -28,8 +37,8 @@ function Profile() {
   });
 
   const removeMutation = useMutation({
-    mutationFn: async (index: number) => {
-      await invoke<string>("nix_profile_remove", { index });
+    mutationFn: async (element: string) => {
+      await invoke<string>("nix_profile_remove", { element });
     },
     onMutate: () => {
       upgradeMutation.reset();
@@ -42,8 +51,8 @@ function Profile() {
   });
 
   const upgradeMutation = useMutation({
-    mutationFn: async (index?: number) => {
-      await invoke<string>("nix_profile_upgrade", { index });
+    mutationFn: async (target: UpgradeTarget) => {
+      await invoke<string>("nix_profile_upgrade", { element: target.element });
     },
     onMutate: () => {
       removeMutation.reset();
@@ -97,20 +106,41 @@ function Profile() {
     rollbackMutation.isPending;
 
   const isUpgradeAllPending =
-    upgradeMutation.isPending && upgradeMutation.variables === undefined;
+    upgradeMutation.isPending && upgradeMutation.variables.element === null;
 
   const mutationError =
     removeMutation.error ?? upgradeMutation.error ?? rollbackMutation.error;
 
+  function runConfirmed(action: ProfileAction) {
+    switch (action.kind) {
+      case "remove":
+        return removeMutation.mutate(action.element);
+      case "upgradeAll":
+        return upgradeMutation.mutate({ element: null });
+      case "rollback":
+        return rollbackMutation.mutate();
+    }
+  }
+
   return (
     <div className="flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-6">
+      <ConfirmDialog
+        confirmation={confirming && profileConfirmation(confirming)}
+        onConfirm={() => confirming && runConfirmed(confirming)}
+        onDismiss={() => setConfirming(undefined)}
+      />
       <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
         <div className="mb-4 flex items-center justify-between">
           <Heading level={1}>Installed Packages</Heading>
           <div className="flex gap-2">
             <Button
               variant="secondary"
-              onPress={() => setShowHistory((shown) => !shown)}
+              onPress={() =>
+                void navigate({
+                  search: { showHistory: !showHistory || undefined },
+                  replace: true,
+                })
+              }
             >
               {showHistory ? "Hide History" : "Show History"}
             </Button>
@@ -123,7 +153,7 @@ function Profile() {
             </Button>
             <Button
               variant="accent"
-              onPress={() => upgradeMutation.mutate(undefined)}
+              onPress={() => setConfirming({ kind: "upgradeAll" })}
               isPending={isUpgradeAllPending}
               isDisabled={mutationPending && !isUpgradeAllPending}
             >
@@ -169,7 +199,7 @@ function Profile() {
               <Heading level={3}>Profile History</Heading>
               <Button
                 variant="negative"
-                onPress={() => rollbackMutation.mutate()}
+                onPress={() => setConfirming({ kind: "rollback" })}
                 isPending={rollbackMutation.isPending}
                 isDisabled={mutationPending && !rollbackMutation.isPending}
               >
@@ -218,12 +248,13 @@ function Profile() {
 
         {!isFetching && profileEntries.length > 0 && (
           <div className="flex flex-col gap-2">
-            {profileEntries.map(([packageName, element], index) => {
+            {profileEntries.map(([packageName, element]) => {
               const rowUpgradePending =
                 upgradeMutation.isPending &&
-                upgradeMutation.variables === index;
+                upgradeMutation.variables.element === packageName;
               const rowRemovePending =
-                removeMutation.isPending && removeMutation.variables === index;
+                removeMutation.isPending &&
+                removeMutation.variables === packageName;
 
               return (
                 <div
@@ -233,7 +264,7 @@ function Profile() {
                   <div className="flex-1">
                     <div className="font-semibold">{packageName}</div>
                     <div className="text-sm text-gray-600 dark:text-gray-400">
-                      Index: {index}
+                      Priority: {element.priority}
                       {!element.active && " (inactive)"}
                     </div>
                     {element.storePaths.length > 0 && (
@@ -245,7 +276,9 @@ function Profile() {
                   <div className="flex gap-2">
                     <Button
                       variant="secondary"
-                      onPress={() => upgradeMutation.mutate(index)}
+                      onPress={() =>
+                        upgradeMutation.mutate({ element: packageName })
+                      }
                       isPending={rowUpgradePending}
                       isDisabled={mutationPending && !rowUpgradePending}
                     >
@@ -253,7 +286,9 @@ function Profile() {
                     </Button>
                     <Button
                       variant="negative"
-                      onPress={() => removeMutation.mutate(index)}
+                      onPress={() =>
+                        setConfirming({ kind: "remove", element: packageName })
+                      }
                       isPending={rowRemovePending}
                       isDisabled={mutationPending && !rowRemovePending}
                     >

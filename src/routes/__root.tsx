@@ -26,6 +26,8 @@ function Providers(props: ProvidersProps) {
   return (
     <Provider
       background="base"
+      // Other locales make Spectrum load remote font scripts, which the CSP blocks.
+      locale="en-US"
       router={{
         navigate: (href: ToOptions, opts) => {
           if (typeof href === "string") return;

@@ -106,6 +106,7 @@ test("settings form values: unsaved edits survive failed and successful refetche
 
 test("settings form values: mapping and defaults match the loaded config", () => {
   assert.deepEqual(formValuesFromConfig(parsedConfig({})), {
+    systemArchitecture: "x86_64-linux",
     flakePath: "/home/example/nixos-config",
     hostname: "nixos-host",
     preCommands: "git pull\nnix flake update",

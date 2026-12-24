@@ -1,6 +1,9 @@
-use std::process::{Command, Output};
+use std::{
+    process::{Command, Output},
+    time::Duration,
+};
 
-use super::process::{self, NixError};
+use super::process::{self, Limits, NixError};
 
 const PROFILE_LIST: &str = "nix profile list";
 const PROFILE_REMOVE: &str = "nix profile remove";
@@ -8,25 +11,46 @@ const PROFILE_UPGRADE: &str = "nix profile upgrade";
 const PROFILE_HISTORY: &str = "nix profile history";
 const PROFILE_ROLLBACK: &str = "nix profile rollback";
 
+const READ_LIMITS: Limits = Limits::data(Duration::from_secs(60));
+const EDIT_LIMITS: Limits = Limits::log(Duration::from_secs(10 * 60));
+// Upgrades may download or build every package in the profile.
+const UPGRADE_LIMITS: Limits = Limits::log(Duration::from_secs(2 * 60 * 60));
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpgradeTarget {
+    Element(String),
+    All,
+}
+
+fn valid_element(element: &str) -> Result<&str, NixError> {
+    if element.trim().is_empty() || element.len() > 1024 || element.chars().any(char::is_control) {
+        return Err(NixError::invalid_argument(
+            "Enter a profile element name between 1 and 1024 bytes without control characters.",
+        ));
+    }
+    Ok(element)
+}
+
 pub(crate) fn profile_list_command() -> Command {
     let mut command = Command::new("nix");
     command.args(["profile", "list", "--json"]);
     command
 }
 
-pub(crate) fn profile_remove_command(index: u32) -> Command {
+pub(crate) fn profile_remove_command(element: &str) -> Result<Command, NixError> {
     let mut command = Command::new("nix");
-    command.args(["profile", "remove", &index.to_string()]);
-    command
+    command.args(["profile", "remove", "--", valid_element(element)?]);
+    Ok(command)
 }
 
-pub(crate) fn profile_upgrade_command(index: Option<u32>) -> Command {
+pub(crate) fn profile_upgrade_command(target: &UpgradeTarget) -> Result<Command, NixError> {
     let mut command = Command::new("nix");
     command.args(["profile", "upgrade"]);
-    if let Some(idx) = index {
-        command.arg(idx.to_string());
-    }
-    command
+    match target {
+        UpgradeTarget::Element(element) => command.args(["--", valid_element(element)?]),
+        UpgradeTarget::All => command.arg("--all"),
+    };
+    Ok(command)
 }
 
 pub(crate) fn profile_history_command() -> Command {
@@ -45,27 +69,31 @@ pub(crate) fn parse_profile_list_output(output: Output) -> Result<String, NixErr
     Ok(process::stdout_object(output, PROFILE_LIST)?)
 }
 
-pub fn nix_profile_list_sync() -> Result<String, NixError> {
-    parse_profile_list_output(process::run(&mut profile_list_command(), PROFILE_LIST)?)
+pub async fn nix_profile_list() -> Result<String, NixError> {
+    parse_profile_list_output(
+        process::run(profile_list_command(), PROFILE_LIST, READ_LIMITS).await?,
+    )
 }
 
-pub fn nix_profile_remove_sync(index: u32) -> Result<String, NixError> {
-    let output = process::run(&mut profile_remove_command(index), PROFILE_REMOVE)?;
+pub async fn nix_profile_remove(element: &str) -> Result<String, NixError> {
+    let command = profile_remove_command(element)?;
+    let output = process::run(command, PROFILE_REMOVE, EDIT_LIMITS).await?;
     Ok(process::combined_output(output, PROFILE_REMOVE)?)
 }
 
-pub fn nix_profile_upgrade_sync(index: Option<u32>) -> Result<String, NixError> {
-    let output = process::run(&mut profile_upgrade_command(index), PROFILE_UPGRADE)?;
+pub async fn nix_profile_upgrade(target: &UpgradeTarget) -> Result<String, NixError> {
+    let command = profile_upgrade_command(target)?;
+    let output = process::run(command, PROFILE_UPGRADE, UPGRADE_LIMITS).await?;
     Ok(process::combined_output(output, PROFILE_UPGRADE)?)
 }
 
-pub fn nix_profile_history_sync() -> Result<String, NixError> {
-    let output = process::run(&mut profile_history_command(), PROFILE_HISTORY)?;
+pub async fn nix_profile_history() -> Result<String, NixError> {
+    let output = process::run(profile_history_command(), PROFILE_HISTORY, READ_LIMITS).await?;
     Ok(process::stdout_text(output, PROFILE_HISTORY)?)
 }
 
-pub fn nix_profile_rollback_sync() -> Result<String, NixError> {
-    let output = process::run(&mut profile_rollback_command(), PROFILE_ROLLBACK)?;
+pub async fn nix_profile_rollback() -> Result<String, NixError> {
+    let output = process::run(profile_rollback_command(), PROFILE_ROLLBACK, EDIT_LIMITS).await?;
     Ok(process::combined_output(output, PROFILE_ROLLBACK)?)
 }
 
@@ -86,21 +114,38 @@ mod tests {
         assert_eq!(list_cmd.get_program(), "nix");
         assert_eq!(args_of(&list_cmd), ["profile", "list", "--json"]);
 
-        let remove_cmd = profile_remove_command(4);
-        assert_eq!(remove_cmd.get_program(), "nix");
-        assert_eq!(args_of(&remove_cmd), ["profile", "remove", "4"]);
+        for element in ["hello", "-git", "--all"] {
+            let remove_cmd = profile_remove_command(element).unwrap();
+            assert_eq!(remove_cmd.get_program(), "nix");
+            assert_eq!(args_of(&remove_cmd), ["profile", "remove", "--", element]);
 
-        let upgrade_one = profile_upgrade_command(Some(2));
-        assert_eq!(args_of(&upgrade_one), ["profile", "upgrade", "2"]);
+            let target = UpgradeTarget::Element(element.to_owned());
+            let upgrade_one = profile_upgrade_command(&target).unwrap();
+            assert_eq!(args_of(&upgrade_one), ["profile", "upgrade", "--", element]);
+        }
 
-        let upgrade_all = profile_upgrade_command(None);
-        assert_eq!(args_of(&upgrade_all), ["profile", "upgrade"]);
+        let upgrade_all = profile_upgrade_command(&UpgradeTarget::All).unwrap();
+        assert_eq!(args_of(&upgrade_all), ["profile", "upgrade", "--all"]);
 
         let history_cmd = profile_history_command();
         assert_eq!(args_of(&history_cmd), ["profile", "history"]);
 
         let rollback_cmd = profile_rollback_command();
         assert_eq!(args_of(&rollback_cmd), ["profile", "rollback"]);
+    }
+
+    #[test]
+    fn rejects_unusable_element_names() {
+        for element in ["", "  ", "hello\nworld", "hello\0", &"x".repeat(1025)] {
+            assert!(matches!(
+                profile_remove_command(element),
+                Err(NixError::InvalidArgument(_))
+            ));
+            assert!(matches!(
+                profile_upgrade_command(&UpgradeTarget::Element(element.to_owned())),
+                Err(NixError::InvalidArgument(_))
+            ));
+        }
     }
 
     #[cfg(unix)]

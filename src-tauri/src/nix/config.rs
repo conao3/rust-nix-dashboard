@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::process::NixError;
+use super::process::{run_blocking, NixError};
 
 pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
 const CONFIG_FILE_NAME: &str = "config.toml";
@@ -223,14 +223,12 @@ pub(crate) fn save_config_to(config_dir: &Path, config_json: &str) -> Result<Str
     Ok("Config saved successfully".to_owned())
 }
 
-pub fn load_config_sync() -> Result<String, NixError> {
-    let dir = config_dir()?;
-    load_config_from(&dir)
+pub async fn load_config() -> Result<String, NixError> {
+    run_blocking(|| load_config_from(&config_dir()?)).await
 }
 
-pub fn save_config_sync(config_json: &str) -> Result<String, NixError> {
-    let dir = config_dir()?;
-    save_config_to(&dir, config_json)
+pub async fn save_config(config_json: String) -> Result<String, NixError> {
+    run_blocking(move || save_config_to(&config_dir()?, &config_json)).await
 }
 
 #[cfg(test)]

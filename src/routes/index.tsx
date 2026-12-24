@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { revalidateLogic, useForm } from "@tanstack/react-form";
 import { ListBox, ListBoxItem } from "react-aria-components";
@@ -12,7 +12,16 @@ import {
   packageAttribute,
   parsePackageDetail,
   shellArgument,
+  validSystem,
 } from "../lib/inspection";
+import { configQueryOptions } from "../lib/config-query";
+import {
+  DEFAULT_INSTALL_TAB,
+  packageSearchParams,
+  type InstallTab,
+} from "../lib/search-params";
+import { defaultSearchSystem, systemOptions } from "../lib/systems";
+import { useUrlText } from "../lib/use-url-text";
 import {
   ActionButton,
   Button,
@@ -44,50 +53,29 @@ import {
   derivationsSchema,
   searchResultsSchema,
   type NixParsedDerivations,
+  type NixSearchResults,
 } from "../types/nix";
 
 export const Route = createFileRoute("/")({
+  validateSearch: packageSearchParams,
   component: Index,
 });
 
-const SYSTEMS = [
-  { value: "x86_64-linux", label: "x86_64-linux" },
-  { value: "aarch64-linux", label: "aarch64-linux" },
-  { value: "x86_64-darwin", label: "x86_64-darwin" },
-  { value: "aarch64-darwin", label: "aarch64-darwin" },
-] as const;
-
 const searchForm = z.object({
   query: z.string().trim().min(1, "Enter a search pattern.").max(1024),
-  system: z.enum([
-    "x86_64-linux",
-    "aarch64-linux",
-    "x86_64-darwin",
-    "aarch64-darwin",
-  ]),
+  // Undefined until the user picks one, so that the default can load later.
+  system: z.string().refine(validSystem).optional(),
 });
 
 type SearchForm = z.infer<typeof searchForm>;
 
-function getStoredSystem(): SearchForm["system"] {
-  if (typeof window === "undefined") return "x86_64-linux";
-  try {
-    const stored = localStorage.getItem("nix-search-system");
-    const system = SYSTEMS.find((entry) => entry.value === stored);
-    if (system) return system.value;
-  } catch {
-    // Storage may be disabled. Use the default system.
-  }
-  return "x86_64-linux";
-}
-
-const searchFormDefaultValue: SearchForm = {
-  query: "",
-  system: getStoredSystem(),
-};
+type SearchParams = { query: string; system: string };
 
 type SearchFormProps = {
-  onSearch: (params: { query: string; system: string }) => void;
+  query: string;
+  system: string | undefined;
+  defaultSystem: string;
+  onSearch: (params: SearchParams) => void;
   isFetching: boolean;
 };
 
@@ -171,6 +159,8 @@ type PackageDetailProps = {
   pname: string;
   version: string;
   description?: string;
+  tab: InstallTab;
+  onTabChange: (tab: InstallTab) => void;
   onClose: () => void;
 };
 
@@ -217,6 +207,14 @@ function CopyButton(props: CopyButtonProps) {
       </ActionButton>
       <Tooltip>Copy</Tooltip>
     </TooltipTrigger>
+  );
+}
+
+function NotAvailable() {
+  return (
+    <div className="text-sm italic text-gray-400 dark:text-gray-600">
+      <Text>Not available</Text>
+    </div>
   );
 }
 
@@ -316,9 +314,9 @@ function PackageDetail(props: PackageDetailProps) {
               isIndeterminate
               size="S"
             />
-            <Text UNSAFE_className="text-sm text-gray-600 dark:text-gray-400">
-              Loading additional details...
-            </Text>
+            <div className="text-sm text-gray-600 dark:text-gray-400">
+              <Text>Loading additional details...</Text>
+            </div>
           </div>
         )}
         {detailError && (
@@ -361,9 +359,7 @@ function PackageDetail(props: PackageDetailProps) {
               {detail?.description || props.description ? (
                 <Text>{detail?.description || props.description}</Text>
               ) : (
-                <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
-                  Not available
-                </Text>
+                <NotAvailable />
               )}
             </div>
             <div>
@@ -371,9 +367,7 @@ function PackageDetail(props: PackageDetailProps) {
               {detail?.longDescription ? (
                 <Text>{detail.longDescription}</Text>
               ) : (
-                <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
-                  Not available
-                </Text>
+                <NotAvailable />
               )}
             </div>
             <div>
@@ -383,9 +377,7 @@ function PackageDetail(props: PackageDetailProps) {
                   {detail.mainProgram}
                 </code>
               ) : (
-                <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
-                  Not available
-                </Text>
+                <NotAvailable />
               )}
             </div>
             <div>
@@ -405,9 +397,7 @@ function PackageDetail(props: PackageDetailProps) {
                   ))}
                 </div>
               ) : (
-                <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
-                  Not available
-                </Text>
+                <NotAvailable />
               )}
             </div>
             <div>
@@ -427,9 +417,7 @@ function PackageDetail(props: PackageDetailProps) {
                   ))}
                 </div>
               ) : (
-                <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
-                  Not available
-                </Text>
+                <NotAvailable />
               )}
             </div>
             <div>
@@ -464,9 +452,7 @@ function PackageDetail(props: PackageDetailProps) {
                   ))}
                 </div>
               ) : (
-                <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
-                  Not available
-                </Text>
+                <NotAvailable />
               )}
             </div>
             <div>
@@ -483,9 +469,7 @@ function PackageDetail(props: PackageDetailProps) {
                   ))}
                 </div>
               ) : (
-                <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
-                  Not available
-                </Text>
+                <NotAvailable />
               )}
             </div>
             <div>
@@ -499,9 +483,9 @@ function PackageDetail(props: PackageDetailProps) {
                     isIndeterminate
                     size="S"
                   />
-                  <Text UNSAFE_className="text-sm text-gray-600 dark:text-gray-400">
-                    Loading dependencies...
-                  </Text>
+                  <div className="text-sm text-gray-600 dark:text-gray-400">
+                    <Text>Loading dependencies...</Text>
+                  </div>
                 </div>
               ) : dependenciesError ? (
                 <p role="alert">
@@ -533,9 +517,7 @@ function PackageDetail(props: PackageDetailProps) {
                   </AccordionItem>
                 </Accordion>
               ) : (
-                <Text UNSAFE_className="text-sm italic text-gray-400 dark:text-gray-600">
-                  Not available
-                </Text>
+                <NotAvailable />
               )}
             </div>
             {commands && (
@@ -543,7 +525,13 @@ function PackageDetail(props: PackageDetailProps) {
                 <div className="text-sm font-semibold mb-2">
                   Install Commands
                 </div>
-                <Tabs defaultSelectedKey="profile" aria-label="Install methods">
+                <Tabs
+                  aria-label="Install methods"
+                  selectedKey={props.tab}
+                  onSelectionChange={(key) =>
+                    props.onTabChange(key as InstallTab)
+                  }
+                >
                   <TabList>
                     <Tab id="profile">nix profile</Tab>
                     <Tab id="nixos">NixOS Config</Tab>
@@ -593,21 +581,30 @@ function PackageDetail(props: PackageDetailProps) {
 }
 
 function SearchForm(props: SearchFormProps) {
+  const defaultValues: SearchForm = {
+    query: props.query,
+    system: props.system,
+  };
   const form = useForm({
-    defaultValues: searchFormDefaultValue,
+    defaultValues,
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: searchForm,
     },
     onSubmit: async ({ value }) => {
-      props.onSearch({ query: value.query.trim(), system: value.system });
-      try {
-        localStorage.setItem("nix-search-system", value.system);
-      } catch {
-        // Storage may be disabled. It should not stop a search.
-      }
+      props.onSearch({
+        query: value.query.trim(),
+        system: value.system ?? props.defaultSystem,
+      });
     },
   });
+
+  // Back and forward navigation changes the search without a submission.
+  useEffect(() => {
+    const options = { dontUpdateMeta: true, dontValidate: true };
+    form.setFieldValue("query", props.query, options);
+    form.setFieldValue("system", props.system, options);
+  }, [form, props.query, props.system]);
 
   return (
     <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
@@ -653,16 +650,17 @@ function SearchForm(props: SearchFormProps) {
             <div className="flex flex-col justify-end">
               <Picker
                 label="System"
-                value={field.state.value}
+                value={field.state.value ?? props.defaultSystem}
                 onChange={(key) => {
-                  if (key !== null) {
-                    field.handleChange(String(key) as SearchForm["system"]);
-                  }
+                  if (key !== null) field.handleChange(String(key));
                 }}
               >
-                {SYSTEMS.map((sys) => (
-                  <PickerItem key={sys.value} id={sys.value}>
-                    {sys.label}
+                {systemOptions(
+                  props.defaultSystem,
+                  field.state.value ?? props.defaultSystem,
+                ).map((system) => (
+                  <PickerItem key={system} id={system}>
+                    {system}
                   </PickerItem>
                 ))}
               </Picker>
@@ -688,13 +686,71 @@ function SearchForm(props: SearchFormProps) {
   );
 }
 
+type SearchResultsProps = {
+  results: NixSearchResults;
+};
+
+function SearchResults(props: SearchResultsProps) {
+  const {
+    filter = "",
+    selected,
+    tab = DEFAULT_INSTALL_TAB,
+  } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [filterText, setFilterText] = useUrlText(filter, (value) =>
+    updateView({ filter: value || undefined }),
+  );
+
+  function updateView(view: {
+    filter?: string;
+    selected?: string;
+    tab?: InstallTab;
+  }) {
+    void navigate({
+      search: (previous) => ({ ...previous, ...view }),
+      replace: true,
+    });
+  }
+
+  const items = useMemo(
+    () => filterSearchResults(props.results, filterText),
+    [props.results, filterText],
+  );
+  const selectedItem = items.find((item) => item.id === selected);
+
+  return (
+    <div className="flex min-h-0 flex-1 gap-6">
+      <PackageList
+        items={items}
+        total={Object.keys(props.results).length}
+        filter={filterText}
+        onFilterChange={setFilterText}
+        selectedKey={selectedItem?.id}
+        onSelectionChange={(key) => updateView({ selected: key })}
+      />
+      {selectedItem && (
+        <PackageDetail
+          packageKey={selectedItem.key}
+          pname={selectedItem.pname}
+          version={selectedItem.version}
+          description={selectedItem.description}
+          tab={tab}
+          onTabChange={(key) => updateView({ tab: key })}
+          onClose={() => updateView({ selected: undefined })}
+        />
+      )}
+    </div>
+  );
+}
+
 function Index() {
-  const [searchParams, setSearchParams] = useState<{
-    query: string;
-    system: string;
-  } | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | undefined>();
-  const [filter, setFilter] = useState("");
+  const { search: query = "", system: urlSystem } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const config = useQuery(configQueryOptions);
+  const defaultSystem = defaultSearchSystem(config.data?.systemArchitecture);
+  const system = urlSystem ?? defaultSystem;
+  // A link without a system waits for the configured default.
+  const systemKnown = urlSystem !== undefined || !config.isPending;
 
   const {
     data: results,
@@ -702,44 +758,32 @@ function Index() {
     isFetching,
     refetch,
   } = useQuery({
-    queryKey: ["nix-search", searchParams?.query, searchParams?.system],
+    queryKey: ["nix-search", query, system],
     queryFn: async () => {
-      if (!searchParams) return {};
-      const resultJson = await invoke<string>("nix_search", {
-        query: searchParams.query,
-        system: searchParams.system,
-      });
+      const resultJson = await invoke<string>("nix_search", { query, system });
       return searchResultsSchema.parse(JSON.parse(resultJson));
     },
-    enabled: !!searchParams && searchParams.query.trim().length > 0,
+    enabled: query.trim().length > 0 && systemKnown,
   });
 
-  const items = useMemo(
-    () => filterSearchResults(results ?? {}, filter),
-    [results, filter],
-  );
-
-  function startSearch(params: NonNullable<typeof searchParams>) {
-    setSelectedKey(undefined);
-    setFilter("");
-    if (
-      searchParams?.query === params.query &&
-      searchParams.system === params.system
-    ) {
+  function startSearch(params: SearchParams) {
+    void navigate({
+      search: { search: params.query, system: params.system },
+    });
+    if (params.query === query && params.system === system) {
       void refetch();
-    } else {
-      setSearchParams(params);
     }
   }
 
-  const selectedItem = useMemo(
-    () => items.find((item) => item.id === selectedKey) || null,
-    [items, selectedKey],
-  );
-
   return (
     <div className="flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-6">
-      <SearchForm onSearch={startSearch} isFetching={isFetching} />
+      <SearchForm
+        query={query}
+        system={urlSystem}
+        defaultSystem={defaultSystem}
+        onSearch={startSearch}
+        isFetching={isFetching}
+      />
 
       {isFetching && (
         <div className="flex-none rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
@@ -780,25 +824,7 @@ function Index() {
       )}
 
       {results && !isFetching && (
-        <div className="flex min-h-0 flex-1 gap-6">
-          <PackageList
-            items={items}
-            total={Object.keys(results).length}
-            filter={filter}
-            onFilterChange={setFilter}
-            selectedKey={selectedItem?.id}
-            onSelectionChange={setSelectedKey}
-          />
-          {selectedItem && (
-            <PackageDetail
-              packageKey={selectedItem.key}
-              pname={selectedItem.pname}
-              version={selectedItem.version}
-              description={selectedItem.description}
-              onClose={() => setSelectedKey(undefined)}
-            />
-          )}
-        </div>
+        <SearchResults key={`${system} ${query}`} results={results} />
       )}
     </div>
   );

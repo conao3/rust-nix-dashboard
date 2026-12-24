@@ -2,32 +2,42 @@ use nix::sys::statvfs::statvfs;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
-use std::{fs, process::Command};
+use std::{fs, process::Command, time::Duration};
 
-use super::process::{self, NixError};
+use super::process::{self, Limits, NixError};
 
-pub fn nix_store_gc_sync(dry_run: bool) -> Result<String, NixError> {
+const READ_LIMITS: Limits = Limits::data(Duration::from_secs(10 * 60));
+const PREVIEW_LIMITS: Limits = Limits::log(Duration::from_secs(30 * 60));
+// Large stores legitimately need hours, and stopping early only wastes the scan.
+const MAINTENANCE_LIMITS: Limits = Limits::log(Duration::from_secs(12 * 60 * 60));
+
+pub async fn nix_store_gc(dry_run: bool) -> Result<String, NixError> {
     let operation = "nix store gc";
     let mut command = Command::new("nix");
     command.args(["store", "gc"]);
-    if dry_run {
+    let limits = if dry_run {
         command.arg("--dry-run");
-    }
-    Ok(process::combined_output(
-        process::run(&mut command, operation)?,
-        operation,
-    )?)
-}
-
-pub fn nix_store_optimise_sync() -> Result<String, NixError> {
-    let operation = "nix store optimise";
-    let output = process::run(Command::new("nix").args(["store", "optimise"]), operation)?;
+        PREVIEW_LIMITS
+    } else {
+        MAINTENANCE_LIMITS
+    };
+    let output = process::run(command, operation, limits).await?;
     Ok(process::combined_output(output, operation)?)
 }
 
-pub fn nix_store_info_sync() -> Result<String, NixError> {
+pub async fn nix_store_optimise() -> Result<String, NixError> {
+    let operation = "nix store optimise";
+    let mut command = Command::new("nix");
+    command.args(["store", "optimise"]);
+    let output = process::run(command, operation, MAINTENANCE_LIMITS).await?;
+    Ok(process::combined_output(output, operation)?)
+}
+
+pub async fn nix_store_info() -> Result<String, NixError> {
     let operation = "du";
-    let output = process::run(Command::new("du").args(["-sh", "/nix/store"]), operation)?;
+    let mut command = Command::new("du");
+    command.args(["-sh", "/nix/store"]);
+    let output = process::run(command, operation, READ_LIMITS).await?;
     Ok(process::stdout_text(output, operation)?)
 }
 
@@ -38,7 +48,7 @@ fn filesystem_used_bytes(blocks: u64, free_blocks: u64, fragment_size: u64) -> R
         .ok_or_else(|| "The store filesystem reported invalid block counts.".to_owned())
 }
 
-pub fn nix_store_stats_sync() -> Result<String, NixError> {
+fn nix_store_stats_sync() -> Result<String, NixError> {
     let store_path = Path::new("/nix/store");
     let stat = statvfs(store_path)
         .map_err(|e| NixError::Command(format!("Failed to get filesystem stats: {e}")))?;
@@ -57,6 +67,10 @@ pub fn nix_store_stats_sync() -> Result<String, NixError> {
         "storePathCount": entries,
     })
     .to_string())
+}
+
+pub async fn nix_store_stats() -> Result<String, NixError> {
+    process::run_blocking(nix_store_stats_sync).await
 }
 
 const STORE_HASH: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
@@ -182,12 +196,11 @@ pub(crate) fn parse_gc_roots(stdout: &str) -> RootsSummary<'_> {
     summary
 }
 
-pub fn nix_store_gc_roots_sync() -> Result<String, NixError> {
+pub async fn nix_store_gc_roots() -> Result<String, NixError> {
     let operation = "nix-store --gc --print-roots";
-    let output = process::run(
-        Command::new("nix-store").args(["--gc", "--print-roots"]),
-        operation,
-    )?;
+    let mut command = Command::new("nix-store");
+    command.args(["--gc", "--print-roots"]);
+    let output = process::run(command, operation, READ_LIMITS).await?;
     let stdout = process::stdout_text(output, operation)?;
     serde_json::to_string(&parse_gc_roots(&stdout))
         .map_err(|error| NixError::Command(format!("Could not encode GC roots: {error}")))

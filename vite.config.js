@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => ({
     tailwindcss(),
     {
       ...optimizeLocales.vite({
-        locales: ["en-US", "ja-JP"],
+        locales: ["en-US"],
       }),
       enforce: "pre",
     },
