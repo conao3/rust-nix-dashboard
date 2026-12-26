@@ -3,6 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import {
   defaultFormValues,
+  editorAfterSave,
   formValuesFromConfig,
   nextFormValues,
   settingsViewFlags,
@@ -102,6 +103,27 @@ test("settings form values: unsaved edits survive failed and successful refetche
 
   // No config data at all (initial load never succeeded) keeps current values.
   assert.deepEqual(nextFormValues(undefined, false, edited), edited);
+});
+
+test("settings save: only edits made after the submission stay unsaved", () => {
+  const loaded = parsedConfig({});
+  const saved = parsedConfig({ hostname: "nixos-saved" });
+  const submitted = formValuesFromConfig(saved);
+
+  const unchanged = editorAfterSave(
+    { form: submitted, isDirty: true },
+    submitted,
+  );
+  assert.deepEqual(unchanged, { form: submitted, isDirty: false });
+  assert.deepEqual(nextFormValues(saved, false, unchanged.form), submitted);
+
+  // An edit during the save stays, whatever the cache then contains.
+  const edited = { ...submitted, hostname: "nixos-edited" };
+  const pending = editorAfterSave({ form: edited, isDirty: true }, submitted);
+  assert.deepEqual(pending, { form: edited, isDirty: true });
+  for (const config of [loaded, saved]) {
+    assert.equal(nextFormValues(config, pending.isDirty, pending.form), edited);
+  }
 });
 
 test("settings form values: mapping and defaults match the loaded config", () => {

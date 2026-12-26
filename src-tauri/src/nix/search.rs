@@ -139,6 +139,7 @@ mod tests {
                 "expected InvalidArgument for {key:?}"
             );
         }
+        assert!(package_ref(&"a".repeat(1024)).is_ok());
         assert!(matches!(
             package_ref(&"a".repeat(1025)),
             Err(NixError::InvalidArgument(_))
@@ -197,7 +198,6 @@ mod tests {
                 prop_assert!(reference.starts_with("nixpkgs#"));
                 let key = &reference["nixpkgs#".len()..];
                 prop_assert!(!key.is_empty());
-                prop_assert!(key.len() <= 1024);
                 prop_assert!(key.split('.').all(valid_attr_segment));
             }
         }

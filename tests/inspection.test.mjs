@@ -9,6 +9,7 @@ import {
   extractPackageName,
   filterGcRoots,
   filterSearchResults,
+  filterSearchRows,
   formatInvokeError,
   formatLineList,
   nixAttributePath,
@@ -20,6 +21,7 @@ import {
   parsePackageDetail,
   shellArgument,
 } from "../src/lib/inspection.ts";
+import { mockInvoke } from "../src/lib/tauri.mock.ts";
 import { dashboardConfigSchema } from "../src/types/config.ts";
 import {
   gcRootsSummarySchema,
@@ -98,6 +100,19 @@ test("GC root filter matches the full row and counts visible matches", () => {
   assert.equal(filterGcRoots(summary, "example-three")[0].count, 1);
   assert.deepEqual(filterGcRoots(summary, "missing"), []);
   assert.equal(summary.total, 3);
+});
+
+test("sample GC roots count exactly the listed rows", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reply = mockInvoke("nix_store_gc_roots");
+  t.mock.timers.runAll();
+  const summary = gcRootsSummarySchema.parse(JSON.parse(await reply));
+  const categories = Object.values(summary.categories);
+  assert.ok(summary.total > 0);
+  for (const { count, items } of categories) {
+    assert.equal(count, items.length);
+  }
+  assert.equal(summary.total, categories.flatMap(({ items }) => items).length);
 });
 
 test("externalWebUrl permits http/https only and rejects dangerous schemes", () => {
@@ -361,7 +376,7 @@ test("property: shellArgument round-trips arbitrary strings under POSIX single-q
   );
 });
 
-test("property: filterSearchResults and filterGcRoots are monotonic and deterministic", () => {
+test("property: filterSearchResults and filterGcRoots are monotonic and deterministic", async () => {
   const searchResultsArb = fc.dictionary(
     fc.stringMatching(/^[a-zA-Z0-9._'-]{1,30}$/),
     fc.record({
@@ -372,10 +387,14 @@ test("property: filterSearchResults and filterGcRoots are monotonic and determin
     { maxKeys: 15 },
   );
 
-  fc.assert(
+  // fast-check 5 reports failures through the returned promise.
+  await fc.assert(
     fc.property(
       searchResultsArb,
-      fc.string({ maxLength: 15 }),
+      fc.oneof(
+        fc.string({ maxLength: 15 }),
+        fc.string({ minLength: 1, maxLength: 2 }),
+      ),
       (results, filter) => {
         const total = Object.keys(results).length;
         const allItems = filterSearchResults(results, "   ");
@@ -384,7 +403,26 @@ test("property: filterSearchResults and filterGcRoots are monotonic and determin
         const filteredOnce = filterSearchResults(results, filter);
         const filteredTwice = filterSearchResults(results, filter);
         assert.deepEqual(filteredOnce, filteredTwice);
-        assert.ok(filteredOnce.length >= 0 && filteredOnce.length <= total);
+
+        // Filtering the sorted rows gives the same rows in the same order.
+        assert.deepEqual(filterSearchRows(allItems, filter), filteredOnce);
+
+        const needle = filter.trim().toLowerCase();
+        const matches = allItems.filter((item) =>
+          [item.key, item.pname, item.version, item.description]
+            .join("\n")
+            .toLowerCase()
+            .includes(needle),
+        );
+        assert.deepEqual(filteredOnce, matches);
+
+        // A longer filter only narrows the rows of its prefix.
+        const prefixKeys = new Set(
+          filterSearchResults(results, needle.slice(0, -1)).map(
+            ({ key }) => key,
+          ),
+        );
+        assert.ok(filteredOnce.every(({ key }) => prefixKeys.has(key)));
       },
     ),
     { numRuns: 200 },
@@ -408,7 +446,7 @@ test("property: filterSearchResults and filterGcRoots are monotonic and determin
       return { total, categories };
     });
 
-  fc.assert(
+  await fc.assert(
     fc.property(
       gcSummaryArb,
       fc.string({ maxLength: 15 }),

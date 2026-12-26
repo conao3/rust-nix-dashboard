@@ -36,19 +36,30 @@ export function validSystem(system: string): boolean {
     .every((part) => part.length > 0 && /^[a-zA-Z0-9_]+$/.test(part));
 }
 
+type SearchRow = NixSearchResults[string] & { id: string; key: string };
+
 export function filterSearchResults(results: NixSearchResults, filter: string) {
+  const rows = Object.entries(results).map(([key, pkg]) => ({
+    ...pkg,
+    id: key,
+    key,
+  }));
+  return filterSearchRows(rows, filter).sort(
+    (a, b) => a.pname.localeCompare(b.pname) || a.key.localeCompare(b.key),
+  );
+}
+
+/** Filters rows of `filterSearchResults` in order, without sorting again. */
+export function filterSearchRows(
+  rows: SearchRow[],
+  filter: string,
+): SearchRow[] {
   const needle = filter.trim().toLowerCase();
-  return Object.entries(results)
-    .filter(([key, { pname, version, description }]) =>
-      [key, pname, version, description ?? ""].some((value) =>
-        value.toLowerCase().includes(needle),
-      ),
-    )
-    .sort(
-      ([keyA, a], [keyB, b]) =>
-        a.pname.localeCompare(b.pname) || keyA.localeCompare(keyB),
-    )
-    .map(([key, pkg]) => ({ ...pkg, id: key, key }));
+  return rows.filter(({ key, pname, version, description }) =>
+    [key, pname, version, description ?? ""].some((value) =>
+      value.toLowerCase().includes(needle),
+    ),
+  );
 }
 
 export function filterGcRoots(summary: NixGcRootsSummary, filter: string) {

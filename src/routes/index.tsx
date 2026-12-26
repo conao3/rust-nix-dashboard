@@ -7,6 +7,7 @@ import { invoke } from "../lib/tauri";
 import {
   buildDependencyTreeModel,
   filterSearchResults,
+  filterSearchRows,
   formatInvokeError,
   nixAttributePath,
   packageAttribute,
@@ -712,9 +713,14 @@ function SearchResults(props: SearchResultsProps) {
     });
   }
 
+  // Sorting dominates, so it runs once per search instead of on every edit.
+  const rows = useMemo(
+    () => filterSearchResults(props.results, ""),
+    [props.results],
+  );
   const items = useMemo(
-    () => filterSearchResults(props.results, filterText),
-    [props.results, filterText],
+    () => filterSearchRows(rows, filterText),
+    [rows, filterText],
   );
   const selectedItem = items.find((item) => item.id === selected);
 

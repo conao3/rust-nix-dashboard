@@ -53,6 +53,23 @@ export function nextFormValues(
   return formValuesFromConfig(config);
 }
 
+export interface SettingsEditorState {
+  form: SettingsFormValues;
+  isDirty: boolean;
+}
+
+/**
+ * Clear the unsaved state after a save, unless the form was edited while the
+ * save was running. Every edit creates a new form object, so identity tells
+ * whether the submitted values are still the current ones.
+ */
+export function editorAfterSave(
+  current: SettingsEditorState,
+  submitted: SettingsFormValues,
+): SettingsEditorState {
+  return current.form === submitted ? { ...current, isDirty: false } : current;
+}
+
 export interface SettingsViewInputs {
   hasConfigData: boolean;
   isDirty: boolean;

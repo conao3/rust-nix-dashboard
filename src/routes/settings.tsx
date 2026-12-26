@@ -5,8 +5,10 @@ import { invoke } from "../lib/tauri";
 import { formatInvokeError, parseLineList } from "../lib/inspection";
 import {
   defaultFormValues,
+  editorAfterSave,
   nextFormValues,
   settingsViewFlags,
+  type SettingsEditorState,
   type SettingsFormValues,
 } from "../lib/settings";
 import {
@@ -30,8 +32,10 @@ export const Route = createFileRoute("/settings")({
 
 function Settings() {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState<SettingsFormValues>(defaultFormValues);
-  const [isDirty, setIsDirty] = useState(false);
+  const [{ form, isDirty }, setEditor] = useState<SettingsEditorState>({
+    form: defaultFormValues,
+    isDirty: false,
+  });
 
   const {
     data: configData,
@@ -42,13 +46,18 @@ function Settings() {
   } = useQuery(configQueryOptions);
 
   useEffect(() => {
-    setForm((current) => nextFormValues(configData, isDirty, current));
-  }, [configData, isDirty]);
+    setEditor((current) => ({
+      ...current,
+      form: nextFormValues(configData, current.isDirty, current.form),
+    }));
+  }, [configData]);
 
   function markEdited<K extends keyof SettingsFormValues>(field: K) {
     return (value: SettingsFormValues[K]) => {
-      setForm((current) => ({ ...current, [field]: value }));
-      setIsDirty(true);
+      setEditor((current) => ({
+        form: { ...current.form, [field]: value },
+        isDirty: true,
+      }));
       if (saveMutation.isSuccess || saveMutation.isError) {
         saveMutation.reset();
       }
@@ -56,24 +65,27 @@ function Settings() {
   }
 
   const saveMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (submitted: SettingsFormValues) => {
       const config: NixDashboardConfig = {
-        systemArchitecture: form.systemArchitecture,
+        systemArchitecture: submitted.systemArchitecture,
         nixosRebuild: {
-          flakePath: form.flakePath,
-          hostname: form.hostname,
-          preCommands: parseLineList(form.preCommands),
-          rebuildOptions: parseLineList(form.rebuildOptions),
-          useSudo: form.useSudo,
-          useNom: form.useNom,
+          flakePath: submitted.flakePath,
+          hostname: submitted.hostname,
+          preCommands: parseLineList(submitted.preCommands),
+          rebuildOptions: parseLineList(submitted.rebuildOptions),
+          useSudo: submitted.useSudo,
+          useNom: submitted.useNom,
         },
       };
       await invoke<string>("save_config", {
         configJson: JSON.stringify(config, null, 2),
       });
+      return config;
     },
-    onSuccess: () => {
-      setIsDirty(false);
+    onSuccess: (config, submitted) => {
+      setEditor((current) => editorAfterSave(current, submitted));
+      // Show the saved values even when the refetch below fails.
+      queryClient.setQueryData(configQueryOptions.queryKey, config);
       void queryClient.invalidateQueries({
         queryKey: configQueryOptions.queryKey,
       });
@@ -204,7 +216,7 @@ function Settings() {
             <div className="flex justify-end">
               <Button
                 variant="accent"
-                onPress={() => saveMutation.mutate()}
+                onPress={() => saveMutation.mutate(form)}
                 isPending={saveMutation.isPending}
               >
                 Save Configuration

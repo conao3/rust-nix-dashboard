@@ -93,7 +93,7 @@ async fn read_complete(
 /// Reads to the end and keeps the last whole lines that fit in `limit` bytes.
 async fn read_tail(mut reader: impl AsyncRead + Unpin, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    let mut truncated = false;
+    let mut last_dropped = None;
     let mut chunk = [0; 8192];
     loop {
         let count = reader.read(&mut chunk).await?;
@@ -102,17 +102,18 @@ async fn read_tail(mut reader: impl AsyncRead + Unpin, limit: usize) -> io::Resu
         }
         bytes.extend_from_slice(&chunk[..count]);
         if bytes.len() > limit.saturating_mul(2) {
-            bytes.drain(..bytes.len() - limit);
-            truncated = true;
+            last_dropped = bytes.drain(..bytes.len() - limit).next_back();
         }
     }
     if bytes.len() > limit {
-        bytes.drain(..bytes.len() - limit);
-        truncated = true;
+        last_dropped = bytes.drain(..bytes.len() - limit).next_back();
     }
-    if truncated {
-        if let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') {
-            bytes.drain(..=newline);
+    if let Some(last_dropped) = last_dropped {
+        // A cut right after a newline leaves only whole lines.
+        if last_dropped != b'\n' {
+            if let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') {
+                bytes.drain(..=newline);
+            }
         }
         bytes.splice(..0, TRUNCATION_NOTICE.bytes());
     }
@@ -337,13 +338,16 @@ pub(super) mod tests {
             "test run",
             Limits::data(Duration::from_secs(60)),
         ));
-        let pid = loop {
+        let mut started = None;
+        for _ in 0..500 {
             let text = std::fs::read_to_string(&pid_file).unwrap_or_default();
-            if let Ok(pid) = text.trim().parse::<u32>() {
-                break pid;
+            started = text.trim().parse::<u32>().ok();
+            if started.is_some() || task.is_finished() {
+                break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
-        };
+        }
+        let pid = started.expect("the command writes its process ID");
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
         std::fs::remove_file(&pid_file).unwrap();
@@ -373,6 +377,15 @@ pub(super) mod tests {
         assert_eq!(read_complete(&b"abcde"[..], 4).await.unwrap(), None);
 
         assert_eq!(read_tail(&b"a\nb\n"[..], 4).await.unwrap(), b"a\nb\n");
+        // A cut on a line boundary keeps the whole line that follows, both at
+        // the end and while reading more than twice the limit.
+        for body in ["a\nb\n", "a\na\na\nb\n"] {
+            let tail = read_tail(body.as_bytes(), 2).await.unwrap();
+            assert_eq!(
+                String::from_utf8(tail).unwrap(),
+                format!("{TRUNCATION_NOTICE}b\n")
+            );
+        }
         let expected = format!("{TRUNCATION_NOTICE}last\n");
         for body in [
             "long line\nlast\n".to_owned(),

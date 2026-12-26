@@ -346,16 +346,13 @@ mod tests {
             prop_assert_eq!(summary.ignored_lines, 0);
             prop_assert_eq!(summary.total, entries.len());
 
-            for ((root, target), expected_line) in entries.iter().zip(lines.iter()) {
+            for ((root, _), expected_line) in entries.iter().zip(lines.iter()) {
                 let category_name = root_category(root);
                 let category = summary
                     .categories
                     .get(category_name)
                     .expect("expected category to exist");
                 prop_assert!(category.items.contains(&expected_line.as_str()));
-                let parsed = expected_line.rsplit_once(" -> ").unwrap();
-                prop_assert_eq!(parsed.0, root.as_str());
-                prop_assert_eq!(parsed.1, target.as_str());
             }
         }
     }

@@ -473,6 +473,41 @@ const MOCK_PROFILE_LIST = {
   version: 3,
 };
 
+const MOCK_GC_ROOTS: Record<string, string[]> = {
+  "Development directories": [
+    "/home/example/dev/project1/.direnv/flake-profile -> /nix/store/abc123-env",
+    "/home/example/dev/project2/.direnv/flake-profile -> /nix/store/def456-env",
+  ],
+  "Temporary roots": [
+    "{temp:643409} -> /nix/store/xyz789-temp",
+    "{temp:643410} -> /nix/store/uvw012-temp",
+  ],
+  "Running processes": [
+    "/proc/937630/environ -> /nix/store/proc123-env",
+    "/proc/979787/environ -> /nix/store/proc456-env",
+  ],
+  "System profiles": [
+    "/nix/var/nix/profiles/default -> /nix/store/sys123-profile",
+    "/nix/var/nix/profiles/system -> /nix/store/sys456-profile",
+  ],
+  "User profiles": [
+    "/home/example/.local/state/nix/profiles/profile -> /nix/store/user123-profile",
+  ],
+  "Home Manager": [
+    "/home/example/.local/state/home-manager/gcroots/current-home -> /nix/store/hm123-gen",
+    "/home/example/.local/state/nix/profiles/home-manager-47-link -> /nix/store/hm456-gen",
+  ],
+  "Cache directories": [
+    "/home/example/.cache/nix/flake-registry.json -> /nix/store/cache123-registry",
+  ],
+  "GC roots": ["/nix/var/nix/gcroots/auto/abc123 -> /nix/store/gcroot123-drv"],
+  "Runtime state": ["/run/current-system -> /nix/store/runtime123-system"],
+  "Home directory": [
+    "/home/example/.config/app/link -> /nix/store/home123-config",
+  ],
+  Other: ["/unknown/path -> /nix/store/other123-unknown"],
+};
+
 /** Sample responses for the browser preview. Never runs Nix commands. */
 export async function mockInvoke<T>(
   cmd: string,
@@ -567,78 +602,14 @@ deleting '/nix/store/def456-unused-package-1.0'
   }
   if (cmd === "nix_store_gc_roots") {
     await new Promise((resolve) => setTimeout(resolve, 200));
-    return JSON.stringify({
-      total: 19666,
-      categories: {
-        "Development directories": {
-          count: 406,
-          items: [
-            "/home/example/dev/project1/.direnv/flake-profile -> /nix/store/abc123-env",
-            "/home/example/dev/project2/.direnv/flake-profile -> /nix/store/def456-env",
-          ],
-        },
-        "Temporary roots": {
-          count: 444,
-          items: [
-            "{temp:643409} -> /nix/store/xyz789-temp",
-            "{temp:643410} -> /nix/store/uvw012-temp",
-          ],
-        },
-        "Running processes": {
-          count: 3140,
-          items: [
-            "/proc/937630/environ -> /nix/store/proc123-env",
-            "/proc/979787/environ -> /nix/store/proc456-env",
-          ],
-        },
-        "System profiles": {
-          count: 174,
-          items: [
-            "/nix/var/nix/profiles/default -> /nix/store/sys123-profile",
-            "/nix/var/nix/profiles/system -> /nix/store/sys456-profile",
-          ],
-        },
-        "User profiles": {
-          count: 89,
-          items: [
-            "/home/example/.local/state/nix/profiles/profile -> /nix/store/user123-profile",
-          ],
-        },
-        "Home Manager": {
-          count: 41,
-          items: [
-            "/home/example/.local/state/home-manager/gcroots/current-home -> /nix/store/hm123-gen",
-            "/home/example/.local/state/nix/profiles/home-manager-47-link -> /nix/store/hm456-gen",
-          ],
-        },
-        "Cache directories": {
-          count: 234,
-          items: [
-            "/home/example/.cache/nix/flake-registry.json -> /nix/store/cache123-registry",
-          ],
-        },
-        "GC roots": {
-          count: 1567,
-          items: [
-            "/nix/var/nix/gcroots/auto/abc123 -> /nix/store/gcroot123-drv",
-          ],
-        },
-        "Runtime state": {
-          count: 89,
-          items: ["/run/current-system -> /nix/store/runtime123-system"],
-        },
-        "Home directory": {
-          count: 456,
-          items: [
-            "/home/example/.config/app/link -> /nix/store/home123-config",
-          ],
-        },
-        Other: {
-          count: 13026,
-          items: ["/unknown/path -> /nix/store/other123-unknown"],
-        },
-      },
-    }) as T;
+    const categories = Object.fromEntries(
+      Object.entries(MOCK_GC_ROOTS).map(([name, items]) => [
+        name,
+        { count: items.length, items },
+      ]),
+    );
+    const total = Object.values(MOCK_GC_ROOTS).flat().length;
+    return JSON.stringify({ total, categories }) as T;
   }
   if (cmd === "load_config") {
     await new Promise((resolve) => setTimeout(resolve, 100));
