@@ -1,0 +1,252 @@
+Desktop binary rust-nix-dashboard [--grpc]
+Optional gRPC on loopback port 50051. IPv6 preferred, IPv4 fallback.
+Routes / /profile /store /settings /about
+Search parameters / search system filter selected tab
+Search parameters /profile showHistory
+Search parameters /store showRoots filter
+
+Tauri commands (Rust signatures, camelCase IPC arguments)
+pub async fn nix_search(query: String, system: String) -> Result<String, String>
+pub async fn nix_package_detail(package_key: String) -> Result<String, String>
+pub async fn nix_package_dependencies(package_key: String) -> Result<String, String>
+pub async fn nix_profile_list() -> Result<String, String>
+pub async fn nix_profile_remove(element: String) -> Result<String, String>
+pub async fn nix_profile_upgrade(element: Option<String>) -> Result<String, String>
+pub async fn nix_profile_history() -> Result<String, String>
+pub async fn nix_profile_rollback() -> Result<String, String>
+pub async fn nix_store_gc(dry_run: bool) -> Result<String, String>
+pub async fn nix_store_optimise() -> Result<String, String>
+pub async fn nix_store_info() -> Result<String, String>
+pub async fn nix_store_stats() -> Result<String, String>
+pub async fn nix_store_gc_roots() -> Result<String, String>
+pub async fn load_config() -> Result<String, String>
+pub async fn save_config(config_json: String) -> Result<String, String>
+
+syntax = "proto3";
+
+package nix_dashboard;
+
+service NixDashboard {
+  rpc Search(SearchRequest) returns (SearchResponse);
+  rpc GetPackageDetail(PackageDetailRequest) returns (PackageDetailResponse);
+  rpc GetPackageDependencies(PackageDependenciesRequest) returns (PackageDependenciesResponse);
+
+  rpc ProfileList(ProfileListRequest) returns (ProfileListResponse);
+  rpc ProfileRemove(ProfileRemoveRequest) returns (ProfileRemoveResponse);
+  rpc ProfileUpgrade(ProfileUpgradeRequest) returns (ProfileUpgradeResponse);
+  rpc ProfileHistory(ProfileHistoryRequest) returns (ProfileHistoryResponse);
+  rpc ProfileRollback(ProfileRollbackRequest) returns (ProfileRollbackResponse);
+
+  rpc StoreGc(StoreGcRequest) returns (StoreGcResponse);
+  rpc StoreOptimise(StoreOptimiseRequest) returns (StoreOptimiseResponse);
+  rpc StoreInfo(StoreInfoRequest) returns (StoreInfoResponse);
+  rpc StoreStats(StoreStatsRequest) returns (StoreStatsResponse);
+  rpc StoreGcRoots(StoreGcRootsRequest) returns (StoreGcRootsResponse);
+
+  rpc LoadConfig(LoadConfigRequest) returns (LoadConfigResponse);
+  rpc SaveConfig(SaveConfigRequest) returns (SaveConfigResponse);
+}
+
+message SearchRequest {
+  string query = 1;
+  string system = 2;
+}
+
+message SearchResponse {
+  string json_result = 1;
+}
+
+message PackageDetailRequest {
+  string package_key = 1;
+}
+
+message PackageDetailResponse {
+  string json_result = 1;
+}
+
+message PackageDependenciesRequest {
+  string package_key = 1;
+}
+
+message PackageDependenciesResponse {
+  string json_result = 1;
+}
+
+message ProfileListRequest {}
+
+message ProfileListResponse {
+  string json_result = 1;
+}
+
+message ProfileRemoveRequest {
+  reserved 1;
+  reserved "index";
+
+  // Element name as reported by ProfileList.
+  string element = 2;
+}
+
+message ProfileRemoveResponse {
+  string message = 1;
+}
+
+message ProfileUpgradeRequest {
+  reserved 1;
+  reserved "index";
+
+  // A request without a target is rejected with INVALID_ARGUMENT.
+  oneof target {
+    // Element name as reported by ProfileList.
+    string element = 2;
+    // Upgrade every element. Must be true when set.
+    bool all = 3;
+  }
+}
+
+message ProfileUpgradeResponse {
+  string message = 1;
+}
+
+message ProfileHistoryRequest {}
+
+message ProfileHistoryResponse {
+  string result = 1;
+}
+
+message ProfileRollbackRequest {}
+
+message ProfileRollbackResponse {
+  string message = 1;
+}
+
+message StoreGcRequest {
+  bool dry_run = 1;
+}
+
+message StoreGcResponse {
+  string result = 1;
+}
+
+message StoreOptimiseRequest {}
+
+message StoreOptimiseResponse {
+  string result = 1;
+}
+
+message StoreInfoRequest {}
+
+message StoreInfoResponse {
+  string result = 1;
+}
+
+message StoreStatsRequest {}
+
+message StoreStatsResponse {
+  string json_result = 1;
+}
+
+message StoreGcRootsRequest {}
+
+message StoreGcRootsResponse {
+  string json_result = 1;
+}
+
+message LoadConfigRequest {}
+
+message LoadConfigResponse {
+  string json_result = 1;
+}
+
+message SaveConfigRequest {
+  string config_json = 1;
+}
+
+message SaveConfigResponse {
+  string message = 1;
+}
+
+Frontend module exports
+83
+src/components/confirm-dialog.tsx:11:export function ConfirmDialog(props: ConfirmDialogProps) {
+src/components/route-error.tsx:5:export function RouteError(props: ErrorComponentProps) {
+src/lib/config-query.ts:5:export const configQueryOptions = queryOptions({
+src/lib/confirmations.ts:1:export interface Confirmation {
+src/lib/confirmations.ts:8:export type ProfileAction =
+src/lib/confirmations.ts:13:export function profileConfirmation(action: ProfileAction): Confirmation {
+src/lib/confirmations.ts:41:export type StoreAction =
+src/lib/confirmations.ts:44:export function storeConfirmation(action: StoreAction): Confirmation {
+src/lib/errors.ts:1:export function formatInvokeError(error: unknown): string {
+src/lib/inspection.ts:12:export { formatInvokeError };
+src/lib/inspection.ts:30:export function validSystem(system: string): boolean {
+src/lib/inspection.ts:39:export function filterSearchResults(results: NixSearchResults, filter: string) {
+src/lib/inspection.ts:54:export function filterGcRoots(summary: NixGcRootsSummary, filter: string) {
+src/lib/inspection.ts:68:export function externalWebUrl(value: unknown): string | undefined {
+src/lib/inspection.ts:80:export function packageAttribute(key: string): string | undefined {
+src/lib/inspection.ts:114:export function nixAttributePath(attribute: string): string {
+src/lib/inspection.ts:125:export function shellArgument(value: string): string {
+src/lib/inspection.ts:129:export function ansiToPlainText(value: string): string {
+src/lib/inspection.ts:133:export function formatLineList(items: readonly string[] | undefined): string {
+src/lib/inspection.ts:137:export function parseLineList(value: string): string[] {
+src/lib/inspection.ts:144:export function normalizeExternalUrls(raw: unknown): string[] {
+src/lib/inspection.ts:162:export function normalizeLicenses(raw: unknown): NixPackageLicense[] {
+src/lib/inspection.ts:258:export function normalizePlatforms(raw: unknown): string[] {
+src/lib/inspection.ts:284:export function parsePackageDetail(raw: unknown): NixPackageDetail {
+src/lib/inspection.ts:303:export function extractPackageName(drvPath: string): string {
+src/lib/inspection.ts:328:export interface DependencyTreeModel {
+src/lib/inspection.ts:339:export function buildDependencyTreeModel(
+src/lib/query-client.ts:3:export const queryClient = new QueryClient({
+src/lib/search-params.ts:20:export const INSTALL_TABS = ["profile", "nixos", "shell", "env"] as const;
+src/lib/search-params.ts:21:export type InstallTab = (typeof INSTALL_TABS)[number];
+src/lib/search-params.ts:22:export const DEFAULT_INSTALL_TAB: InstallTab = "profile";
+src/lib/search-params.ts:25:export const packageSearchParams = z.object({
+src/lib/search-params.ts:38:export const profileSearchParams = z.object({
+src/lib/search-params.ts:43:export const storeSearchParams = z.object({
+src/lib/settings.ts:5:export interface SettingsFormValues {
+src/lib/settings.ts:15:export const defaultFormValues: SettingsFormValues = {
+src/lib/settings.ts:25:export function formValuesFromConfig(
+src/lib/settings.ts:45:export function nextFormValues(
+src/lib/settings.ts:56:export interface SettingsViewInputs {
+src/lib/settings.ts:63:export interface SettingsViewFlags {
+src/lib/settings.ts:76:export function settingsViewFlags(
+src/lib/systems.ts:3:export const DEFAULT_SYSTEM = "x86_64-linux";
+src/lib/systems.ts:13:export function defaultSearchSystem(configured: string | undefined): string {
+src/lib/systems.ts:18:export function systemOptions(...inUse: string[]): string[] {
+src/lib/tauri.mock.ts:477:export async function mockInvoke<T>(
+src/lib/tauri.ts:7:export async function invoke<T>(
+src/lib/use-url-text.ts:10:export function useUrlText(
+src/routes/__root.tsx:47:export const Route = createRootRoute({
+src/routes/about.tsx:4:export const Route = createFileRoute("/about")({
+src/routes/index.tsx:59:export const Route = createFileRoute("/")({
+src/routes/profile.tsx:12:export const Route = createFileRoute("/profile")({
+src/routes/settings.tsx:27:export const Route = createFileRoute("/settings")({
+src/routes/store.tsx:29:export const Route = createFileRoute("/store")({
+src/types/config.ts:3:export const nixosRebuildConfigSchema = z.object({
+src/types/config.ts:12:export const dashboardConfigSchema = z.object({
+src/types/config.ts:17:export type NixosRebuildConfig = z.infer<typeof nixosRebuildConfigSchema>;
+src/types/config.ts:18:export type NixDashboardConfig = z.infer<typeof dashboardConfigSchema>;
+src/types/nix.ts:3:export const nixPackageSchema = z.looseObject({
+src/types/nix.ts:19:export const searchResultsSchema = z.record(z.string(), nixPackageSchema);
+src/types/nix.ts:21:export interface NixPackage {
+src/types/nix.ts:31:export type NixSearchResults = Record<string, NixPackage>;
+src/types/nix.ts:33:export interface NixPackageLicense {
+src/types/nix.ts:44:export interface NixPackageMaintainer {
+src/types/nix.ts:52:export const rawPackageDetailSchema = z.looseObject({
+src/types/nix.ts:95:export interface NixPackageDetail {
+src/types/nix.ts:111:export interface NixDerivationOutput {
+src/types/nix.ts:117:export interface NixDerivationInputDrv {
+src/types/nix.ts:122:export interface NixDerivationInputs {
+src/types/nix.ts:127:export interface NixDerivation {
+src/types/nix.ts:138:export interface NixDerivationShowResult {
+src/types/nix.ts:143:export const derivationNodeSchema = z.looseObject({
+src/types/nix.ts:151:export const derivationsSchema = z.looseObject({
+src/types/nix.ts:155:export type NixParsedDerivations = z.infer<typeof derivationsSchema>;
+src/types/nix.ts:157:export const profileElementSchema = z.looseObject({
+src/types/nix.ts:163:export const profileListSchema = z.looseObject({
+src/types/nix.ts:168:export type NixProfileElement = z.infer<typeof profileElementSchema>;
+src/types/nix.ts:169:export type NixProfileListResult = z.infer<typeof profileListSchema>;
+src/types/nix.ts:171:export const storeStatsSchema = z.object({
+src/types/nix.ts:176:export type NixStoreStats = z.infer<typeof storeStatsSchema>;
+src/types/nix.ts:178:export const gcRootsCategorySchema = z.object({
+src/types/nix.ts:183:export const gcRootsSummarySchema = z.object({
+src/types/nix.ts:189:export type NixGcRootsCategory = z.infer<typeof gcRootsCategorySchema>;
+src/types/nix.ts:190:export type NixGcRootsSummary = z.infer<typeof gcRootsSummarySchema>;

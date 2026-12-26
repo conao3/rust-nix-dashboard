@@ -1,0 +1,28 @@
+{
+  "base": "b115b0725b295c9b3b20f5e2482d0556f2026e9a",
+  "environment": "Codex Cloud Linux, Node v24.22.3 outside nix develop",
+  "dependencies": "npm install --prefix /tmp/theo27046 --ignore-scripts --no-audit --no-fund anser@2.4.0 zod@4.6.7 fast-check@5.0.1 pure-rand@8.4.2 --fetch-retries=1",
+  "node": {
+    "command": "node --test tests/*.test.mjs",
+    "clock": "Python time.perf_counter around each shell subprocess including startup",
+    "seconds": [
+      0.720336, 0.524282, 0.506638, 0.465616, 0.537016, 0.489173, 0.488446,
+      0.434089, 0.393749, 0.43103
+    ],
+    "median_seconds": 0.4888095,
+    "exit_codes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "passed_per_run": 27,
+    "failed": 0,
+    "skipped": 0,
+    "observed_flakes": 0
+  },
+  "rust": {
+    "declared_tests": 30,
+    "runs": 0,
+    "reason": "Cargo and rustc unavailable"
+  },
+  "proofs": {
+    "runs": 0,
+    "reason": "Lean and Nix unavailable"
+  }
+}
