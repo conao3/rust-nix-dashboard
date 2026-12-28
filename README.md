@@ -26,12 +26,12 @@ nix develop -c make dev-web
 
 The application organizes everyday Nix operations across four screens:
 
-| Route | Screen | Capabilities |
-| --- | --- | --- |
-| `/` | Packages | Search packages (`nix search`), evaluate attributes (`nix eval`), and inspect derivations (`nix derivation show`) |
-| `/profile` | Profile | List, add, upgrade, and remove installed `nix profile` entries |
-| `/store` | Store | Browse categorized GC roots (`nix-store --gc --print-roots`), preview dry-run garbage collection, and optimize the store |
-| Settings | Settings | Configure local Tonic gRPC connection and application preferences |
+| Route      | Screen   | Capabilities                                                                                                             |
+| ---------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `/`        | Packages | Search packages (`nix search`), evaluate attributes (`nix eval`), and inspect derivations (`nix derivation show`)        |
+| `/profile` | Profile  | List, add, upgrade, and remove installed `nix profile` entries                                                           |
+| `/store`   | Store    | Browse categorized GC roots (`nix-store --gc --print-roots`), preview dry-run garbage collection, and optimize the store |
+| Settings   | Settings | Configure local Tonic gRPC connection and application preferences                                                        |
 
 ## Documentation
 
